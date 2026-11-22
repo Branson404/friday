@@ -1,0 +1,820 @@
+[
+  {
+    "name": "start",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "na",
+    "reason": "Platform-managed start events need no command."
+  },
+  {
+    "name": "new",
+    "aliases": [
+      "reset"
+    ],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "new"
+  },
+  {
+    "aliases": [],
+    "args_hint": "[off|help|session-id]",
+    "name": "topic",
+    "tier": "na",
+    "reason": "Use Slack threads to keep conversations apart."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "clear",
+    "tier": "local",
+    "handler": "session_clear",
+    "behavior": "Same as `/new`: restart Claude Code with a fresh, empty conversation. The old one stays available through `/resume`."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "redraw",
+    "tier": "na",
+    "reason": "Friday has no terminal screen to redraw. If a Slack message looks stale, reload Slack; to see what Claude's terminal shows right now, ask me or run `bin/fridayctl screen` on the server."
+  },
+  {
+    "name": "history",
+    "aliases": [],
+    "args_hint": "[1–100 | show <id> | search <query>]",
+    "tier": "local",
+    "handler": "history"
+  },
+  {
+    "name": "save",
+    "aliases": [],
+    "args_hint": "<json|md|html> <history-id>",
+    "tier": "local",
+    "handler": "save"
+  },
+  {
+    "aliases": [],
+    "args_hint": "[notes]",
+    "name": "retry",
+    "tier": "local",
+    "handler": "session_retry",
+    "behavior": "Ask Claude to run your previous request in this thread again from scratch, optionally with extra notes."
+  },
+  {
+    "aliases": [
+      "compose"
+    ],
+    "args_hint": "[initial text]",
+    "name": "prompt",
+    "tier": "na",
+    "reason": "Slack's own message box is the prompt composer. Type your message and send it."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[N]",
+    "name": "undo",
+    "tier": "na",
+    "reason": "Claude Code's /undo (also /rewind) opens an interactive picker in the terminal, which can't be driven from Slack. To reverse a change, ask me to revert it in plain words; use /new for a clean context."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[N | fork N]",
+    "name": "rewind",
+    "tier": "na",
+    "reason": "Claude Code's /rewind opens an interactive picker in the terminal, which can't be driven from Slack. To reverse a change, ask me to revert it in plain words; /branch keeps a copy of the conversation, and /new starts clean."
+  },
+  {
+    "name": "title",
+    "aliases": [],
+    "args_hint": "<title>",
+    "tier": "local",
+    "handler": "title"
+  },
+  {
+    "aliases": [],
+    "args_hint": "<platform>",
+    "name": "handoff",
+    "tier": "na",
+    "reason": "Slack is the only channel Friday talks on, so there is nothing to hand a session over to."
+  },
+  {
+    "aliases": [
+      "fork"
+    ],
+    "args_hint": "[name]",
+    "name": "branch",
+    "tier": "local",
+    "handler": "session_branch",
+    "behavior": "Submit `/branch [name]` in the Claude Code terminal: the conversation is branched and continues in the new branch; the original stays available through `/resume`."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[list|new [name]|prune [--dry-run]]",
+    "name": "worktree",
+    "tier": "local",
+    "handler": "ops_worktree",
+    "behavior": "`list` and `prune --dry-run` run read-only git commands here; `new` and a real `prune` go to Claude, which creates or cleans worktrees only after confirming."
+  },
+  {
+    "name": "compress",
+    "aliases": [
+      "compact"
+    ],
+    "args_hint": "[focus instructions]",
+    "tier": "local",
+    "handler": "compress"
+  },
+  {
+    "name": "rollback",
+    "aliases": [],
+    "args_hint": "[file or change to undo]",
+    "tier": "prompt",
+    "handler": "rollback"
+  },
+  {
+    "aliases": [
+      "snap"
+    ],
+    "args_hint": "[list|create [full]|restore <id|latest>|prune]",
+    "name": "snapshot",
+    "tier": "local",
+    "handler": "ops_snapshot",
+    "behavior": "List, create or stage snapshots of the memory database, config (no secrets), cookies and job state under `archive/snapshots/`. `restore` only stages for inspection; applying needs your confirmation. `prune` is a dry run."
+  },
+  {
+    "aliases": [],
+    "args_hint": "memory",
+    "name": "export",
+    "tier": "local",
+    "handler": "ops_export",
+    "behavior": "`/export memory` sends a redacted JSON copy of memory, signals, proposals, experiments and the change log to your DM."
+  },
+  {
+    "aliases": [],
+    "args_hint": "<archive.tar.gz> [--name <name>]",
+    "name": "import",
+    "tier": "na",
+    "reason": "Friday cannot import an archive from a Slack message, because restoring overwrites its memory and config. Use /snapshot restore <id> to stage a saved snapshot for inspection; applying it needs your explicit confirmation in chat."
+  },
+  {
+    "name": "stop",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "stop"
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "discard",
+    "tier": "na",
+    "reason": "Claude Code has no separate pending-message queue to discard. Use /stop to interrupt the current turn."
+  },
+  {
+    "name": "pause",
+    "aliases": [],
+    "args_hint": "[off | status]",
+    "tier": "local",
+    "handler": "pause"
+  },
+  {
+    "name": "approve",
+    "aliases": [],
+    "args_hint": "(latest request) or !approve <request-id>",
+    "tier": "local",
+    "handler": "approve"
+  },
+  {
+    "name": "deny",
+    "aliases": [],
+    "args_hint": "[reason]",
+    "tier": "local",
+    "handler": "deny"
+  },
+  {
+    "name": "bg",
+    "aliases": [],
+    "args_hint": "<prompt>",
+    "tier": "local",
+    "handler": "bg"
+  },
+  {
+    "name": "btw",
+    "aliases": [],
+    "args_hint": "<question>",
+    "tier": "local",
+    "handler": "btw"
+  },
+  {
+    "name": "agents",
+    "aliases": [
+      "tasks"
+    ],
+    "args_hint": "",
+    "tier": "prompt",
+    "handler": "agents"
+  },
+  {
+    "aliases": [
+      "learning",
+      "memory-graph"
+    ],
+    "args_hint": "[list|edit <id>|delete <id>]",
+    "name": "journey",
+    "tier": "local",
+    "handler": "ops_journey",
+    "behavior": "Summarise what Friday has learned: memory counts by kind, the latest memories, open items and recent changes. `edit` and `delete` ask Claude, which confirms with you first."
+  },
+  {
+    "name": "queue",
+    "aliases": [
+      "q"
+    ],
+    "args_hint": "<prompt>",
+    "tier": "local",
+    "handler": "queue"
+  },
+  {
+    "name": "steer",
+    "aliases": [
+      "s"
+    ],
+    "args_hint": "<guidance>",
+    "tier": "local",
+    "handler": "steer"
+  },
+  {
+    "name": "goal",
+    "aliases": [],
+    "args_hint": "[<goal> | show | clear]",
+    "tier": "local",
+    "handler": "goal"
+  },
+  {
+    "name": "heartbeat",
+    "aliases": [
+      "hb"
+    ],
+    "args_hint": "<interval and prompt> | status | pause | resume | clear",
+    "tier": "local",
+    "handler": "heartbeat"
+  },
+  {
+    "name": "refine",
+    "aliases": [],
+    "args_hint": "[focus]",
+    "tier": "prompt",
+    "handler": "refine"
+  },
+  {
+    "name": "review",
+    "aliases": [],
+    "args_hint": "[what to review]",
+    "tier": "prompt",
+    "handler": "review"
+  },
+  {
+    "name": "loop",
+    "aliases": [
+      "proactive"
+    ],
+    "args_hint": "<interval and prompt> | status | pause | resume | stop",
+    "tier": "local",
+    "handler": "loop"
+  },
+  {
+    "name": "plan",
+    "aliases": [],
+    "args_hint": "[task]",
+    "tier": "prompt",
+    "handler": "plan"
+  },
+  {
+    "name": "moa",
+    "aliases": [],
+    "args_hint": "<question>",
+    "tier": "prompt",
+    "handler": "moa"
+  },
+  {
+    "aliases": [],
+    "args_hint": "[text | remove N | clear]",
+    "name": "subgoal",
+    "tier": "local",
+    "handler": "session_subgoal",
+    "behavior": "Ask Claude to add, remove, clear or list sub-goals (extra success criteria) of the standing `/goal`."
+  },
+  {
+    "name": "status",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "status"
+  },
+  {
+    "aliases": [],
+    "args_hint": "[status]",
+    "name": "egress",
+    "tier": "na",
+    "reason": "Friday has no outbound proxy to inspect. What it may send out is controlled by its guard hook and Claude's Approve/Deny buttons. To audit open ports or outbound connections, just ask me in chat."
+  },
+  {
+    "name": "context",
+    "aliases": [
+      "ctx"
+    ],
+    "args_hint": "",
+    "tier": "prompt",
+    "handler": "context"
+  },
+  {
+    "name": "whoami",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "whoami"
+  },
+  {
+    "name": "profile",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "prompt",
+    "handler": "profile"
+  },
+  {
+    "aliases": [
+      "set-home"
+    ],
+    "args_hint": "[status | <channel-id>]",
+    "name": "sethome",
+    "tier": "local",
+    "handler": "session_sethome",
+    "behavior": "Save the channel it is run in (or the given channel ID) as the home channel in `config/slack.env`, then restart Friday to apply it. `status` shows the current home channel. The bot must be a member of that channel to post there."
+  },
+  {
+    "name": "resume",
+    "aliases": [],
+    "args_hint": "<Claude Code session ID or title>",
+    "tier": "local",
+    "handler": "resume"
+  },
+  {
+    "name": "sessions",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "sessions"
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "config",
+    "tier": "local",
+    "handler": "runtime_config",
+    "behavior": "Read-only summary: saved and running model, effort and guard state, guard rule counts, compaction times, pause state and MCP server names. No secrets."
+  },
+  {
+    "name": "model",
+    "aliases": [],
+    "args_hint": "[sonnet|opus|haiku|fable|claude-… ID | reset]",
+    "tier": "local",
+    "handler": "model"
+  },
+  {
+    "aliases": [
+      "codex_runtime"
+    ],
+    "args_hint": "",
+    "name": "codex-runtime",
+    "tier": "local",
+    "handler": "runtime_codex",
+    "behavior": "Say what Friday runs on (Claude Code, with the current model and effort). There is no Codex runtime to switch."
+  },
+  {
+    "name": "personality",
+    "aliases": [],
+    "args_hint": "[style change]",
+    "tier": "prompt",
+    "handler": "personality"
+  },
+  {
+    "aliases": [
+      "sb"
+    ],
+    "args_hint": "",
+    "name": "statusbar",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there is no status bar. Use /status for the live service state and /usage for usage."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[on|off|status]",
+    "name": "battery",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there is no battery indicator (it runs on a server). Use /status for service health, or ask me for a server health check."
+  },
+  {
+    "aliases": [
+      "ts"
+    ],
+    "args_hint": "[on|off|status]",
+    "name": "timestamps",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there are no timestamps to toggle. Slack already shows a time on every message; hover over it for the date."
+  },
+  {
+    "name": "diff",
+    "aliases": [],
+    "args_hint": "[staged|all] [--stat] [path...]",
+    "tier": "prompt",
+    "handler": "diff"
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "verbose",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there is no verbose mode. Ask me to \"show the commands you ran\" for any task, or use /history to read past turns."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[on|off|status]",
+    "name": "focus",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there is no focus mode. Use Slack's own notification and Do Not Disturb settings, or /pause to stop Friday from acting until you resume it."
+  },
+  {
+    "name": "footer",
+    "aliases": [],
+    "args_hint": "[show | <change>]",
+    "tier": "prompt",
+    "handler": "footer"
+  },
+  {
+    "aliases": [],
+    "args_hint": "[on|off|status]",
+    "name": "yolo",
+    "tier": "local",
+    "handler": "runtime_yolo",
+    "behavior": "Same switch as `/approvals`, reversed: `/yolo on` turns the guard off (no prompts, no hook), `/yolo off` turns it on; with no argument it flips it. Restarts Claude to apply."
+  },
+  {
+    "name": "approvals",
+    "aliases": [],
+    "args_hint": "[on|off|status]",
+    "tier": "local",
+    "handler": "approvals"
+  },
+  {
+    "name": "autoapprove",
+    "aliases": [],
+    "args_hint": "[on|off|status]",
+    "tier": "local",
+    "handler": "autoapprove"
+  },
+  {
+    "name": "reasoning",
+    "aliases": [],
+    "args_hint": "[low|medium|high|xhigh|max|ultracode|reset]",
+    "tier": "local",
+    "handler": "reasoning"
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "fast",
+    "tier": "na",
+    "reason": "Claude Code's fast mode is a per-session switch that can move Friday to a different, pricier model, and it resets whenever Friday restarts, so Friday does not drive it. Use /model to pick a model and /reasoning low for quicker replies."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[name]",
+    "name": "skin",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there are no skins or themes. Slack's own theme setting controls how it looks."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[ascii|emoji|kaomoji|unicode]",
+    "name": "indicator",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there is no progress indicator style to choose. Use /status to see whether it is running."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[on|off|tts|status]",
+    "name": "voice",
+    "tier": "na",
+    "reason": "Friday cannot listen or speak. In Slack it only reads and writes text, so there is no voice mode. Type your request instead."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[on|off|status]",
+    "name": "wake",
+    "tier": "na",
+    "reason": "Friday cannot listen for a wake word. It has no microphone and only reacts to your Slack messages. To get its attention, message it or mention it."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[status]",
+    "name": "busy",
+    "tier": "local",
+    "handler": "runtime_busy",
+    "behavior": "Explain what happens to messages sent while Claude is working and point to `/steer`, `/queue` and `/stop`. There is no global mode to change."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[status|<days>]",
+    "name": "autoprune",
+    "tier": "local",
+    "handler": "ops_autoprune",
+    "behavior": "Dry-run report of old job results, scratch files, Claude session logs and service logs. Never deletes anything."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[list]",
+    "name": "tools",
+    "tier": "local",
+    "handler": "runtime_tools",
+    "behavior": "Read-only list of which tools run without asking, which ask, the permission rule counts and the MCP servers. Enabling or disabling tools is not done from Slack."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "toolsets",
+    "tier": "local",
+    "handler": "runtime_toolsets",
+    "behavior": "Read-only grouping of the guard's rules by what happens when Claude uses a tool (runs without asking, asks first, blocked). Applies only while the guard is on."
+  },
+  {
+    "name": "skills",
+    "aliases": [],
+    "args_hint": "[name]",
+    "tier": "prompt",
+    "handler": "skills"
+  },
+  {
+    "name": "memory",
+    "aliases": [],
+    "args_hint": "[search text | remember <text> | forget <id>]",
+    "tier": "prompt",
+    "handler": "memory"
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "bundles",
+    "tier": "local",
+    "handler": "runtime_bundles",
+    "behavior": "List the project skills in `.claude/skills` with their descriptions, and count the prompt commands."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[toggle|list|scale <n>|<slug>]",
+    "name": "pet",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there are no on-screen pets to show or resize."
+  },
+  {
+    "aliases": [
+      "generate-pet"
+    ],
+    "args_hint": "[description]",
+    "name": "hatch",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there are no on-screen pets to create. If you want an image, ask me in chat and say what you have in mind."
+  },
+  {
+    "name": "learn",
+    "aliases": [],
+    "args_hint": "<source to learn from>",
+    "tier": "prompt",
+    "handler": "learn"
+  },
+  {
+    "name": "init",
+    "aliases": [],
+    "args_hint": "[notes]",
+    "tier": "prompt",
+    "handler": "init"
+  },
+  {
+    "name": "cron",
+    "aliases": [],
+    "args_hint": "[list | <change>]",
+    "tier": "prompt",
+    "handler": "cron"
+  },
+  {
+    "name": "suggestions",
+    "aliases": [
+      "suggest"
+    ],
+    "args_hint": "[accept N | dismiss N]",
+    "tier": "prompt",
+    "handler": "suggestions"
+  },
+  {
+    "name": "blueprint",
+    "aliases": [
+      "bp"
+    ],
+    "args_hint": "[template] [key=value ...]",
+    "tier": "prompt",
+    "handler": "blueprint"
+  },
+  {
+    "name": "curator",
+    "aliases": [],
+    "args_hint": "[skill name]",
+    "tier": "prompt",
+    "handler": "curator"
+  },
+  {
+    "aliases": [],
+    "args_hint": "[show|add <idea>|approve P<n>|reject P<n>]",
+    "name": "kanban",
+    "tier": "local",
+    "handler": "ops_kanban",
+    "behavior": "Show Friday's backlog as a board: open signals, proposals, experiments and recently decided items. Any other subcommand goes to Claude, which confirms before moving anything."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "reload",
+    "tier": "local",
+    "handler": "runtime_reload",
+    "behavior": "Restart Claude Code (conversation continues) so saved runtime settings, the command table, MCP servers and skills reload. Same effect as `/restart`."
+  },
+  {
+    "aliases": [
+      "reload_mcp"
+    ],
+    "args_hint": "",
+    "name": "reload-mcp",
+    "tier": "local",
+    "handler": "runtime_reload_mcp",
+    "behavior": "Restart Claude Code (conversation continues) so the MCP servers reload, including this Slack bridge. Same effect as `/restart`."
+  },
+  {
+    "aliases": [
+      "reload_skills"
+    ],
+    "args_hint": "",
+    "name": "reload-skills",
+    "tier": "local",
+    "handler": "runtime_reload_skills",
+    "behavior": "Restart Claude Code (conversation continues) so edited skills and slash commands are picked up. Same effect as `/restart`."
+  },
+  {
+    "name": "browser",
+    "aliases": [],
+    "args_hint": "[connect|disconnect|status]",
+    "tier": "na",
+    "reason": "This command manages the legacy Friday browser connection."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[list]",
+    "name": "plugins",
+    "tier": "local",
+    "handler": "runtime_plugins",
+    "behavior": "Read-only list of plugins enabled in project settings or installed for the session. Installing or updating plugins is not done from Slack."
+  },
+  {
+    "name": "commands",
+    "aliases": [],
+    "args_hint": "[page]",
+    "tier": "local",
+    "handler": "commands"
+  },
+  {
+    "name": "help",
+    "aliases": [],
+    "args_hint": "[filter]",
+    "tier": "local",
+    "handler": "help"
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "palette",
+    "tier": "na",
+    "reason": "Friday has no terminal screen, so there is no command palette. Use /commands to browse every command and /help <name> to look one up."
+  },
+  {
+    "name": "restart",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "restart"
+  },
+  {
+    "name": "usage",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "prompt",
+    "handler": "usage"
+  },
+  {
+    "aliases": [
+      "upgrade"
+    ],
+    "args_hint": "",
+    "name": "subscription",
+    "tier": "na",
+    "reason": "Friday runs on Claude Code, not a Nous account, so there is no Nous subscription to manage. Friday never buys or changes a plan for you; Claude plans are managed in your Anthropic account. Use /usage to see usage."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "login",
+    "tier": "na",
+    "reason": "Friday runs on Claude Code, not a Nous account, so there is nothing to log in to from Slack. Claude's own sign-in is handled on the server."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "topup",
+    "tier": "na",
+    "reason": "Friday runs on Claude Code, not a Nous account, so there is no Nous balance to top up. Friday never spends money for you. Use /usage to see usage."
+  },
+  {
+    "name": "insights",
+    "aliases": [],
+    "args_hint": "[days]",
+    "tier": "prompt",
+    "handler": "insights"
+  },
+  {
+    "aliases": [
+      "gateway"
+    ],
+    "args_hint": "",
+    "name": "platforms",
+    "tier": "local",
+    "handler": "runtime_platforms",
+    "behavior": "Show the single Slack connection and the Claude Code session (running, pid, uptime) and whether Friday is paused. No tokens."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[list]",
+    "name": "platform",
+    "tier": "local",
+    "handler": "runtime_platform",
+    "behavior": "`list` is the same as `/platforms`. `pause` and `resume` explain that Slack cannot be paused from inside Slack and point to `/pause`."
+  },
+  {
+    "aliases": [],
+    "args_hint": "[number]",
+    "name": "copy",
+    "tier": "na",
+    "reason": "Friday has no terminal clipboard to copy to. Use Slack's copy action on a message, or /save <json|md|html> <history-id> to get a conversation as a file."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "paste",
+    "tier": "na",
+    "reason": "Friday has no terminal clipboard to paste from. Paste the text straight into your Slack message instead."
+  },
+  {
+    "aliases": [],
+    "args_hint": "<path>",
+    "name": "image",
+    "tier": "na",
+    "reason": "Friday cannot attach an image by file path. Attach the image to your Slack message and say what you want done with it; Friday receives the file details Slack sends."
+  },
+  {
+    "aliases": [],
+    "args_hint": "",
+    "name": "update",
+    "tier": "local",
+    "handler": "runtime_update",
+    "behavior": "Show the installed Claude Code version and how to update it by hand. Never updates anything."
+  },
+  {
+    "name": "version",
+    "aliases": [
+      "v"
+    ],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "version"
+  },
+  {
+    "name": "debug",
+    "aliases": [],
+    "args_hint": "[symptom]",
+    "tier": "prompt",
+    "handler": "debug"
+  },
+  {
+    "aliases": [
+      "exit"
+    ],
+    "args_hint": "",
+    "name": "quit",
+    "tier": "na",
+    "reason": "Friday runs all the time and does not quit from Slack. Use /stop to interrupt the current task, /pause to freeze its actions, or /new for a fresh conversation."
+  }
+]

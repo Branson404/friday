@@ -1,0 +1,14 @@
+timezone: UTC
+jobs:
+  - id: daily-brief
+    enabled: false
+    run: session
+    cron: '0 8 * * *'
+    prompt: Run the daily-brief routine from the mission-loop skill.
+    deliver: dm
+  - id: weekly-review
+    enabled: false
+    run: session
+    cron: '0 18 * * 5'
+    prompt: Run the weekly-review routine from the mission-loop skill.
+    deliver: dm

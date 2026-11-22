@@ -1,0 +1,40 @@
+{
+  "mcpServers": {
+    "friday-slack": {
+      "type": "stdio",
+      "command": "${FRIDAY_ROOT}/.venv/bin/python",
+      "args": ["${FRIDAY_ROOT}/channels/slack/server.py"],
+      "env": {
+        "SLACK_BOT_TOKEN": "${SLACK_BOT_TOKEN}",
+        "SLACK_APP_TOKEN": "${SLACK_APP_TOKEN}",
+        "SLACK_ALLOWED_USERS": "${SLACK_ALLOWED_USERS}",
+        "SLACK_HOME_CHANNEL": "${SLACK_HOME_CHANNEL}",
+        "SLACK_OWNER_DM": "${SLACK_OWNER_DM}",
+        "MCP_PROTOCOL_NEGOTIATION": "${MCP_PROTOCOL_NEGOTIATION}",
+        "FRIDAY_OFFLINE": "${FRIDAY_OFFLINE}",
+        "FRIDAY_INJECT_PORT": "${FRIDAY_INJECT_PORT}",
+        "FRIDAY_NOTIFY_ON_START": "${FRIDAY_NOTIFY_ON_START}"
+      }
+    },
+    "friday-scheduler": {
+      "type": "stdio",
+      "command": "${FRIDAY_ROOT}/.venv/bin/python",
+      "args": ["${FRIDAY_ROOT}/channels/scheduler/server.py"],
+      "env": {
+        "PATH": "${PATH}",
+        "TMPDIR": "${TMPDIR}",
+        "SLACK_BOT_TOKEN": "${SLACK_BOT_TOKEN}",
+        "SLACK_HOME_CHANNEL": "${SLACK_HOME_CHANNEL}",
+        "SLACK_OWNER_DM": "${SLACK_OWNER_DM}",
+        "CLAUDE_CODE_OAUTH_TOKEN": "${CLAUDE_CODE_OAUTH_TOKEN}",
+        "CLAUDE_CONFIG_DIR": "${FRIDAY_ROOT}/runtime/scheduler-claude",
+        "MCP_PROTOCOL_NEGOTIATION": "${MCP_PROTOCOL_NEGOTIATION}",
+        "FRIDAY_OFFLINE": "${FRIDAY_OFFLINE}"
+      }
+    },
+    "cloudflare": {
+      "type": "http",
+      "url": "https://mcp.cloudflare.com/mcp"
+    }
+  }
+}
