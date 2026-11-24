@@ -12,6 +12,7 @@ import os
 import re
 import signal
 import stat
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -21,7 +22,7 @@ from typing import Any
 
 from friday_config import (
     ROOT, ConfigError, Runtime, Transcript, active_channels, build_command, build_env, find_claude,
-    generate_mcp_config, guard_enabled, load_runtime, newest_transcript,
+    find_codex, generate_mcp_config, guard_enabled, load_runtime, newest_transcript,
 )
 from friday_terminal import Terminal
 
@@ -49,16 +50,37 @@ class Backoff:
         return delay
 
 
+class BridgeProcess:
+    def __init__(self, command: list[str], root: Path, env: dict[str, str]) -> None:
+        self.process = subprocess.Popen(
+            command, cwd=root, env=env, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        )
+        self.pid = self.process.pid
+        self.started = time.monotonic()
+
+    def poll(self) -> int | None:
+        return self.process.poll()
+
+    def signal_group(self, signum: int) -> None:
+        try:
+            os.killpg(self.pid, signum)
+        except ProcessLookupError:
+            pass
+
+
 class Supervisor:
-    def __init__(self, root: Path, offline: bool, stub: Path | None) -> None:
+    def __init__(self, root: Path, offline: bool, stub: Path | None, codex_stub: Path | None = None) -> None:
         self.root = root
         self.run_dir = root / "runtime"
         self.offline = offline
         self.stub = stub
+        self.codex_stub = codex_stub
         self.runtime = Runtime()
         self.guard_on = False
         self.channels: tuple[str, ...] = ()
         self.terminal: Terminal | None = None
+        self.bridge: BridgeProcess | None = None
         self.resume_from: Transcript | None = None
         self.skip_transcript: Transcript | None = None
         self.restarts = 0
@@ -77,19 +99,32 @@ class Supervisor:
 
     def spawn(self, *, fresh: bool = False) -> None:
         runtime = load_runtime(self.root / "config/runtime.json")
-        env = build_env(self.root, offline=self.offline)
+        env = build_env(self.root, offline=self.offline, provider=runtime.provider)
         channels = active_channels(env)
-        executable = find_claude(env, self.stub)
-        state_dir = Path(env["CLAUDE_CONFIG_DIR"])
-        state_dir.mkdir(mode=0o700, exist_ok=True)
+        resume = None
+        if runtime.provider == "codex":
+            executable = find_codex(env, self.codex_stub, offline=self.offline)
+        else:
+            if self.offline and self.stub is None:
+                raise ConfigError("offline mode with provider claude requires --claude-bin")
+            executable = find_claude(env, self.stub)
+            state_dir = Path(env["CLAUDE_CONFIG_DIR"])
+            state_dir.mkdir(mode=0o700, exist_ok=True)
+            transcript = newest_transcript(self.root, state_dir)
+            if fresh and transcript:
+                self.skip_transcript = transcript
+            resume = transcript if transcript != self.skip_transcript else None
         Path(env["TMPDIR"]).mkdir(mode=0o700, exist_ok=True)
-        transcript = newest_transcript(self.root, state_dir)
-        if fresh and transcript:
-            self.skip_transcript = transcript
-        resume = transcript if transcript != self.skip_transcript else None
         generate_mcp_config(self.root, channels)
-        command = build_command(executable, self.root, runtime, resume=resume is not None, channels=channels)
-        self.terminal = Terminal(command, self.root, env, channels=channels)
+        command = build_command(
+            executable, self.root, runtime, resume=resume is not None, channels=channels, offline=self.offline,
+        )
+        if runtime.provider == "codex":
+            if fresh:
+                (self.run_dir / "codex-session").unlink(missing_ok=True)
+            self.bridge = process = BridgeProcess(command, self.root, env)
+        else:
+            self.terminal = process = Terminal(command, self.root, env, channels=channels)
         self.channels = channels
         self.runtime = runtime
         self.guard_on = guard_enabled(self.root)  # decided at launch; changing it needs a restart
@@ -97,7 +132,7 @@ class Supervisor:
         self.restarts += int(self.started)
         self.started = True
         self.save_screen("")
-        LOG.info("started Claude Code pid=%d continue=%s", self.terminal.pid, resume is not None)
+        LOG.info("started %s pid=%d", "Codex" if runtime.provider == "codex" else "Claude Code", process.pid)
 
     def save_screen(self, screen: str) -> None:
         target = self.run_dir / "screen.txt"
@@ -111,25 +146,27 @@ class Supervisor:
         self.screen = screen
 
     async def retire(self) -> int | None:
-        terminal, self.terminal = self.terminal, None
-        if terminal is None:
+        process = self.terminal or self.bridge
+        self.terminal = self.bridge = None
+        if process is None:
             return None
         try:
-            terminal.signal_group(signal.SIGTERM)
+            process.signal_group(signal.SIGTERM)
             deadline = time.monotonic() + 4.0
-            while terminal.poll() is None and time.monotonic() < deadline:
+            while process.poll() is None and time.monotonic() < deadline:
                 await asyncio.sleep(POLL_INTERVAL)
-            terminal.signal_group(signal.SIGKILL)
-            while terminal.poll() is None:
+            process.signal_group(signal.SIGKILL)
+            while (code := process.poll()) is None:
                 await asyncio.sleep(POLL_INTERVAL)
-            return terminal.exit_code
+            return code
         finally:
-            terminal.close()
+            if isinstance(process, Terminal):
+                process.close()
 
     def defer(self, age: float) -> None:
         delay = self.backoff.after_exit(age)
         self.retry_at = time.monotonic() + delay
-        LOG.info("next Claude Code spawn in %.0f s", delay)
+        LOG.info("next provider spawn in %.0f s", delay)
 
     def try_spawn(self) -> None:
         try:
@@ -139,7 +176,7 @@ class Supervisor:
             LOG.error("%s", error)
             self.defer(0)
         except OSError as error:
-            LOG.error("could not spawn Claude Code (errno %s)", error.errno)
+            LOG.error("could not spawn provider (errno %s)", error.errno)
             self.defer(0)
 
     async def tick(self) -> None:
@@ -152,24 +189,29 @@ class Supervisor:
                 self.try_spawn()
             return
         terminal = self.terminal
-        if terminal is None:
+        process = terminal or self.bridge
+        if process is None:
             if now >= self.retry_at:
                 self.try_spawn()
             return
-        terminal.read_output()
-        code = terminal.poll()
-        if code is not None or terminal.eof:
+        if terminal is not None:
             terminal.read_output()
-            self.save_screen(terminal.screen())
-            age = now - terminal.started
+        code = process.poll()
+        if code is not None or (terminal is not None and terminal.eof):
+            if terminal is not None:
+                terminal.read_output()
+                self.save_screen(terminal.screen())
+            age = now - process.started
             code = await self.retire()
-            LOG.info("Claude Code exited (status %s, uptime %.1f s)", code, age)
+            LOG.info("%s exited (status %s, uptime %.1f s)", self.runtime.provider, code, age)
             if self.resume_from and age < QUICK_EXIT and (
                 code not in (0, None) or NO_CONVERSATION.search(self.screen)
             ):
                 self.pending_fresh = True
                 LOG.info("continuation failed, retrying with a fresh session")
             self.defer(age)
+            return
+        if terminal is None:
             return
         self.save_screen(terminal.screen())
         for dialog in terminal.answer_startup(now):
@@ -208,6 +250,8 @@ class Supervisor:
             LOG.info("submitted scheduled /compact")
 
     async def type_text(self, text: bytes, *, idle_only: bool = False) -> dict[str, Any]:
+        if self.runtime.provider == "codex":
+            return {"ok": False, "error": "Codex accepts prompts from messaging channels"}
         terminal = self.terminal
         if terminal is None:
             return {"ok": False, "error": "Claude is not running"}
@@ -235,17 +279,19 @@ class Supervisor:
             self.typing = False
 
     def status(self) -> dict[str, Any]:
-        terminal = self.terminal
+        process = self.terminal or self.bridge
+        settings = self.runtime.codex if self.runtime.provider == "codex" else self.runtime
         return {
             "ok": True,
-            "pid": terminal.pid if terminal else None,
-            "uptime": round(time.monotonic() - terminal.started, 3) if terminal else 0,
+            "pid": process.pid if process else None,
+            "uptime": round(time.monotonic() - process.started, 3) if process else 0,
             "restarts": self.restarts,
-            "model": self.runtime.model,
-            "effort": self.runtime.effort,
+            "provider": self.runtime.provider,
+            "model": settings.model,
+            "effort": settings.effort,
             "guard": "on" if self.guard_on else "off",
-            "channels": list(self.channels) if terminal else [],
-            "retry_in": round(max(0.0, self.retry_at - time.monotonic()), 3) if not terminal else 0,
+            "channels": list(self.channels) if process else [],
+            "retry_in": round(max(0.0, self.retry_at - time.monotonic()), 3) if not process else 0,
         }
 
     async def control(self, request: Any) -> dict[str, Any]:
@@ -268,6 +314,8 @@ class Supervisor:
             self.restart = bool(self.restart or fresh)
             return {"ok": True}
         if command == "esc":
+            if self.runtime.provider == "codex":
+                return {"ok": False, "error": "Codex has no live interrupt"}
             self.escapes += 1
             if self.terminal and self.terminal.write(b"\x1b"):
                 return {"ok": True}
@@ -324,10 +372,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="Friday workspace directory")
     parser.add_argument("--claude-bin", type=Path, help="fake executable for FRIDAY_OFFLINE=1")
+    parser.add_argument("--codex-bin", type=Path, help="fake executable for FRIDAY_OFFLINE=1")
     args = parser.parse_args()
     offline = os.environ.get("FRIDAY_OFFLINE") == "1"
-    if offline != (args.claude_bin is not None):
-        parser.error("offline mode requires --claude-bin, which is reserved for offline tests")
+    if offline and args.claude_bin is None and args.codex_bin is None:
+        parser.error("offline mode requires --claude-bin or --codex-bin")
+    if not offline and (args.claude_bin is not None or args.codex_bin is not None):
+        parser.error("--claude-bin and --codex-bin are reserved for offline tests")
     root = args.root.resolve()
     os.umask(0o077)
     handler = None
@@ -346,7 +397,7 @@ def main() -> int:
             handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
             LOG.addHandler(handler)
             LOG.setLevel(logging.INFO)
-            asyncio.run(Supervisor(root, offline, args.claude_bin).serve())
+            asyncio.run(Supervisor(root, offline, args.claude_bin, args.codex_bin).serve())
     except (ConfigError, OSError) as error:
         message = str(error) if isinstance(error, ConfigError) else f"system error (errno {error.errno})"
         if handler:

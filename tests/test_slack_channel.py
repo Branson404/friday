@@ -243,7 +243,7 @@ def test_socket_ack_precedes_work_and_repeated_commands_dedupe(service, monkeypa
 
 def test_registry_complete_and_matching_prompts(service):
     registry = service.events.router.commands
-    assert len(registry) == len({entry["name"] for entry in registry}) == 106
+    assert len(registry) == len({entry["name"] for entry in registry}) == 108
     assert sum(1 + len(entry["aliases"]) for entry in registry) == len(service.events.router.by_name)
     for entry in registry:
         assert {"name", "aliases", "args_hint", "tier"} <= entry.keys()

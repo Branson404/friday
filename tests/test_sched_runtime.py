@@ -372,6 +372,9 @@ def test_mcp_stdio_tools_and_offline_outbox(tmp_path):
         path = tmp_path / "channels" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((ROOT / "channels" / name).read_bytes())
+    (tmp_path / "bin").mkdir()
+    for name in ("friday_config.py", "friday_providers.py"):
+        (tmp_path / "bin" / name).write_bytes((ROOT / "bin" / name).read_bytes())
     pkg = tmp_path / "channels/scheduler"
     path = tmp_path / "config/schedule.yaml"
     schedule_jobs(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import fcntl
 import html
 import importlib.util
 import json
@@ -14,9 +15,16 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+BIN = str(Path(__file__).resolve().parents[2] / "bin")
+if BIN not in sys.path:
+    sys.path.insert(0, BIN)
+
+from friday_providers import PROVIDERS, CodexSettings, ConfigError, codex_models, validate_codex
 
 # Short summaries (used by /commands and docs). The full instruction Claude receives is in FORWARD_INSTRUCTIONS.
 FORWARDED = {
@@ -87,8 +95,8 @@ LOCAL_HINTS = {
     "compress": "[focus instructions]",
     "pause": "[off | status]",
     "help": "[filter]",
-    "model": "[sonnet|opus|haiku|fable|claude-… ID | reset]",
-    "reasoning": "[low|medium|high|xhigh|max|ultracode|reset]",
+    "model": "[name|default]",
+    "reasoning": "[level|default]",
     "approvals": "[on|off|status]",
     "autoapprove": "[on|off|status]",
     "queue": "<prompt>",
@@ -107,7 +115,7 @@ LOCAL_HINTS = {
 LOCAL_SUMMARIES = {
     "help": "Show how to use commands, or filter them by name.",
     "commands": "List every command, one page at a time.",
-    "status": "Show whether Claude Code is running, its settings, and whether Friday is paused.",
+    "status": "Show the running provider, its settings, and whether Friday is paused.",
     "whoami": "Show the user ID Friday recognises as the owner.",
     "version": "Show the current channel server version.",
     "approve": "Approve the latest pending permission request.",
@@ -117,8 +125,8 @@ LOCAL_SUMMARIES = {
     "new": "Restart Claude Code with a fresh conversation.",
     "restart": "Restart Claude Code and continue the latest conversation.",
     "compress": "Run /compact in Claude Code, optionally with focus instructions.",
-    "model": "Show or change the Claude model (restarts Claude Code).",
-    "reasoning": "Show or change the effort level (restarts Claude Code).",
+    "model": "Show or change the active provider’s model.",
+    "reasoning": "Show or change the active provider’s effort level.",
     "approvals": "Turn the guard on or off (restarts Claude Code). Off is the default.",
     "autoapprove": "Same as /approvals.",
     "sessions": "List archived conversations and recent Claude Code sessions.",
@@ -202,6 +210,19 @@ def atomic_json(path: Path, content: dict[str, Any]) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def provider_settings(config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    provider = config.get("provider", "claude")
+    if provider not in PROVIDERS:
+        raise ConfigError(f"Invalid provider. Use {' or '.join(PROVIDERS)}.")
+    if provider == "claude":
+        return provider, {key: config.get(key, value) for key, value in DEFAULTS.items()}
+    codex = config.get("codex", {})
+    if not isinstance(codex, dict):
+        raise ConfigError("The codex setting in config/runtime.json must be an object.")
+    defaults = CodexSettings()
+    return provider, {"model": codex.get("model", defaults.model), "effort": codex.get("effort", defaults.effort)}
+
+
 class CommandRouter:
     def __init__(
         self,
@@ -244,6 +265,8 @@ class CommandRouter:
             "compress": self.compact,
             "new": lambda args, user, reply: self.restart(reply, fresh=True),
             "restart": lambda args, user, reply: self.restart(reply),
+            "provider": self.provider,
+            "models": self.models,
             "model": lambda args, user, reply: self.setting("model", args, reply),
             "reasoning": lambda args, user, reply: self.setting("effort", args, reply),
             "approvals": self.guard,
@@ -427,22 +450,25 @@ class CommandRouter:
         result = supervisor_request(self.socket_path, cmd="status")
         status = result.get("result", result)
         status = status if isinstance(status, dict) else {}
-        fields = ("pid", "uptime", "restarts", "model", "effort", "guard", "channels", "retry_in")
+        fields = ("pid", "uptime", "restarts", "provider", "model", "effort", "guard", "channels", "retry_in")
         values = {key: status[key] for key in fields if key in status}
         paused = self.freeze_path.exists()
         values["paused"] = paused
+        label = "Codex" if status.get("provider") == "codex" else "Claude Code"
         if status.get("pid"):
             seconds = int(status.get("uptime") or 0)
             up = f"{seconds // 3600}h {seconds % 3600 // 60}m" if seconds >= 3600 else f"{seconds // 60}m {seconds % 60}s"
-            summary = f"Claude Code is running (pid {status['pid']}, up {up}, {status.get('restarts', 0)} restarts)."
+            summary = f"{label} is running (pid {status['pid']}, up {up}, {status.get('restarts', 0)} restarts)."
         else:
-            summary = f"Claude Code is not running; the supervisor retries in {status.get('retry_in', '?')}s."
+            summary = f"{label} is not running; the supervisor retries in {status.get('retry_in', '?')}s."
         notes = [summary, "Friday is PAUSED (read-only). Use /pause off." if paused else "Friday is active."]
         try:
-            saved = self.runtime_config()
-        except ValueError:
+            provider, settings = provider_settings(self.runtime_config())
+            saved = {"provider": provider, **settings}
+        except (OSError, ValueError):
             saved = {}
-        drift = [key for key in ("model", "effort") if key in status and key in saved and saved[key] != status[key]]
+        drift = [key for key in ("provider", "model", "effort")
+                 if key in status and key in saved and saved[key] != status[key]]
         if "guard" in status and status["guard"] != ("on" if self.guard_enabled() else "off"):
             drift.append("guard")
         if drift:
@@ -483,49 +509,110 @@ class CommandRouter:
             f"{self.platform} replies and read-only checks still work."
         )
 
+    @contextmanager
+    def edit_runtime(self):
+        # Slack and Telegram run in separate processes. Lock the directory so replacement of the JSON
+        # file does not replace the lock or require a lock file alongside it.
+        directory = os.open(self.runtime_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            yield self.runtime_config()
+        finally:
+            os.close(directory)
+
+    def provider(self, args: str, user: str, reply: Reply) -> None:
+        selected = args.strip().lower()
+        if selected in ("", "status", "show"):
+            provider, settings = provider_settings(self.runtime_config())
+            label = " (Claude Code)" if provider == "claude" else ""
+            status = f"Provider `{provider}`{label} · model `{settings['model']}` · effort `{settings['effort']}`."
+            try:
+                running = supervisor_request(self.socket_path, cmd="status").get("provider")
+            except (SupervisorOffline, SupervisorError):
+                running = None
+            if running in PROVIDERS and running != provider:
+                status += f" The running provider is `{running}`."
+            reply(status)
+            return
+        if selected not in PROVIDERS:
+            reply("Use /provider [claude|codex|status].")
+            return
+        try:
+            with self.edit_runtime() as config:
+                if selected == "codex":
+                    _, settings = provider_settings({**config, "provider": selected})
+                    validate_codex(settings["model"], settings["effort"])
+                unchanged = config.get("provider", "claude") == selected
+                if not unchanged:
+                    config["provider"] = selected
+                    atomic_json(self.runtime_path, config)
+        except ConfigError as error:
+            reply(str(error))
+            return
+        self.apply_runtime_setting("provider", selected, selected, unchanged, reply)
+
+    def models(self, args: str, user: str, reply: Reply) -> None:
+        if args:
+            reply("Use /models to list models and efforts for the configured provider.")
+            return
+        provider, _ = provider_settings(self.runtime_config())
+        if provider == "claude":
+            reply(f"Claude accepts {', '.join(MODEL_ALIASES)}, full Claude model IDs, and `default`.\n"
+                  f"Supported efforts are {', '.join(EFFORTS)}, and `default`.")
+            return
+        models = codex_models()
+        if models is None:
+            reply("The local Codex model cache is unavailable. Use `default` or enter a model slug and effort name manually.")
+            return
+        lines = ["Codex models and supported efforts", "• `default` uses Codex defaults. Effort `default` works with every model."]
+        lines.extend(f"• `{model.slug}` — {', '.join(model.efforts) or 'default'}" for model in models)
+        reply("\n".join(lines))
+
     def setting(self, key: str, args: str, reply: Reply) -> None:
         args = args.strip()
         lowered = args.lower()
         if lowered in ("", "status", "show"):
-            config = self.runtime_config()
-            current = config.get(key, DEFAULTS[key])
-            if key == "model":
-                reply(f"model is `{current}`. Change it with /model <{'|'.join(MODEL_ALIASES[:4])}|claude-… ID> or /model reset.")
-            else:
-                reply(f"effort is `{current}`. Change it with /reasoning <{'|'.join(EFFORTS)}> or /reasoning reset.")
+            provider, settings = provider_settings(self.runtime_config())
+            command = "/model" if key == "model" else "/reasoning"
+            reply(f"{key} is `{settings[key]}` for `{provider}`. Use /models for choices or {command} default to reset.")
             return
-        value = DEFAULTS[key] if lowered == "reset" else args
-        if key == "model":
-            value = value.lower()
-            if value not in MODEL_ALIASES and not MODEL_ID.fullmatch(value):
-                reply(
-                    f"`{args[:60]}` is not a Claude model. Use /model <{'|'.join(MODEL_ALIASES)}>, "
-                    "a full ID such as claude-sonnet-5-5, or /model reset."
-                )
-                return
-        if key == "effort":
-            value = value.lower()
-            if value not in EFFORTS:
-                reply(f"Use /reasoning <{'|'.join(EFFORTS)}>.")
-                return
-        with self.runtime_lock:
-            config = self.runtime_config()
-            unchanged = config.get(key, DEFAULTS[key]) == value
-            if not unchanged:
-                config[key] = value
-                atomic_json(self.runtime_path, config)
+        try:
+            with self.edit_runtime() as config:
+                provider, settings = provider_settings(config)
+                if provider == "codex":
+                    value = "default" if lowered in ("default", "reset") else args
+                    validate_codex(**{**settings, key: value})
+                    target = config.setdefault("codex", {})
+                else:
+                    value = DEFAULTS[key] if lowered in ("default", "reset") else lowered
+                    if key == "model" and value not in MODEL_ALIASES and not MODEL_ID.fullmatch(value):
+                        raise ConfigError(f"`{args[:60]}` is not a Claude model. Use /models for choices or /model default.")
+                    if key == "effort" and value not in EFFORTS:
+                        raise ConfigError(f"Use /reasoning <{'|'.join(EFFORTS)}|default>.")
+                    target = config
+                unchanged = settings[key] == value
+                if not unchanged:
+                    target[key] = value
+                    atomic_json(self.runtime_path, config)
+        except ConfigError as error:
+            reply(str(error))
+            return
+        self.apply_runtime_setting(key, value, provider, unchanged, reply)
+
+    def apply_runtime_setting(self, key: str, value: str, provider: str, unchanged: bool, reply: Reply) -> None:
         if unchanged:
             try:
-                running = supervisor_request(self.socket_path, cmd="status").get(key)
+                running = supervisor_request(self.socket_path, cmd="status")
             except (SupervisorOffline, SupervisorError):
-                running = None
-            if running in (None, value):  # nothing to apply: do not interrupt the live session
-                reply(f"{key} is already `{value}`; nothing changed and Claude Code was not restarted.")
+                running = {}
+            if running.get(key) in (None, value) and running.get("provider", provider) == provider:
+                reply(f"{key} is already `{value}`. Settings are unchanged.")
                 return
+        label = "Codex" if provider == "codex" else "Claude Code"
         try:
-            self.restart(reply, confirmation=f"Saved {key} `{value}`. Restarting Claude Code to apply; the conversation continues.")
+            self.restart(reply, confirmation=f"Saved {key} `{value}`. Restarting the session to apply {label} settings.")
         except SupervisorOffline:
-            reply(f"Saved {key} `{value}`, but the supervisor is offline. It applies the next time Claude Code starts.")
+            reply(f"Saved {key} `{value}`, but the supervisor is offline. It applies the next time Friday starts.")
 
     def guard_enabled(self) -> bool:
         try:

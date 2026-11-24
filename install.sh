@@ -6,14 +6,16 @@ umask 077
 usage() {
     cat <<'EOF'
 Usage: ./install.sh [--dry-run] [--non-interactive] [--channels slack,telegram]
-                    [--reconfigure] [--uninstall] [-h]
+                    [--provider claude|codex] [--reconfigure] [--uninstall] [-h]
 
 --dry-run          Show planned actions without making changes or calling channel APIs.
 --non-interactive  Read setup values from the environment and skip prompts.
 --channels LIST    Select slack, telegram, or both (comma-separated).
+--provider NAME    Select claude (default) or codex.
 --reconfigure      Allow replacing existing credential settings.
 --uninstall        Stop and disable Friday and remove its user unit while keeping config and data.
 Non-interactive environment variables (only for settings being configured):
+  FRIDAY_INSTALL_PROVIDER (if --provider is omitted)
   FRIDAY_INSTALL_CHANNELS (if --channels is omitted)
   FRIDAY_INSTALL_CLAUDE_CODE_OAUTH_TOKEN
   FRIDAY_INSTALL_SLACK_BOT_TOKEN, FRIDAY_INSTALL_SLACK_APP_TOKEN, FRIDAY_INSTALL_SLACK_OWNER_ID
@@ -32,7 +34,7 @@ run() {
         "$@"
     fi
 }
-dry_run=0 non_interactive=0 reconfigure=0 uninstall=0 channels=''
+dry_run=0 non_interactive=0 reconfigure=0 uninstall=0 channels='' provider=''
 while (( $# )); do
     case $1 in
         --dry-run) dry_run=1 ;;
@@ -40,6 +42,10 @@ while (( $# )); do
         --channels)
             [[ -n ${2-} && $2 != -* ]] || die '--channels needs slack, telegram, or slack,telegram.'
             channels=$2
+            shift ;;
+        --provider)
+            [[ -n ${2-} && $2 != -* ]] || die '--provider needs claude or codex.'
+            provider=$2
             shift ;;
         --reconfigure) reconfigure=1 ;;
         --uninstall) uninstall=1 ;;
@@ -69,14 +75,32 @@ if (( uninstall )); then
     exit 0
 fi
 
+if [[ -z $provider ]]; then
+    if (( non_interactive )); then
+        provider=${FRIDAY_INSTALL_PROVIDER-}
+    elif (( ! dry_run )); then
+        read -rp 'AI provider (claude or codex) [claude]: ' provider || die 'Select an AI provider.'
+    fi
+    provider=${provider:-claude}
+fi
+case $provider in
+    claude|codex) ;;
+    *) die 'Select claude or codex as the AI provider.' ;;
+esac
+
 missing=()
 [[ $OSTYPE == linux* ]] || missing+=('Linux is required. Run the installer on a Linux host.')
 systemd_available || missing+=("$systemd_hint")
 if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' >/dev/null 2>&1; then
     missing+=('Python 3.12 or newer is required. Install it and put python3 on PATH.')
 fi
-if ! type -P claude >/dev/null || ! claude --version >/dev/null 2>&1; then
-    missing+=('Claude Code is unavailable. Install Claude Code and put a working claude on PATH.')
+if [[ $provider == claude ]]; then
+    if ! type -P claude >/dev/null || ! claude --version >/dev/null 2>&1; then
+        missing+=('Claude Code is unavailable. Install Claude Code and put a working claude on PATH.')
+    fi
+else
+    type -P codex >/dev/null || missing+=('Codex is unavailable. Install the Codex CLI and put codex on PATH.')
+    [[ -f $HOME/.codex/auth.json ]] || missing+=('Run codex login as the Friday service user before installing.')
 fi
 if (( ${#missing[@]} )); then
     printf 'Missing prerequisites:\n' >&2
@@ -142,7 +166,7 @@ write_env() {
     rm -f -- "$temporary"
 }
 
-if ! keep_env config/claude.env CLAUDE_CODE_OAUTH_TOKEN; then
+if [[ $provider == claude ]] && ! keep_env config/claude.env CLAUDE_CODE_OAUTH_TOKEN; then
     printf 'Run claude setup-token in another terminal to get the Claude Code OAuth token.\n'
     claude_token=''
     input claude_token CLAUDE_CODE_OAUTH_TOKEN 'Claude Code OAuth token:'
@@ -268,6 +292,78 @@ if [[ $channels == *telegram* ]] && ! keep_env config/telegram.env TELEGRAM_BOT_
     write_env config/telegram.env "TELEGRAM_BOT_TOKEN=$telegram_token" "TELEGRAM_ALLOWED_USERS=$telegram_owner"
     unset telegram_token telegram_owner
 fi
+
+python3 -B - "$provider" "$dry_run" "$non_interactive" 3<&0 <<'PY'
+import fcntl
+import json
+import os
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+sys.path.insert(0, "bin")
+from friday_providers import ConfigError, codex_models, validate_codex
+
+provider, dry_run, non_interactive = sys.argv[1:]
+path = Path("config/runtime.json")
+settings = {"provider": provider}
+
+try:
+    if provider == "codex":
+        models = codex_models()
+        if models is None:
+            print("Codex models cache unavailable. You can enter a model slug and effort manually.")
+        else:
+            print("Codex models and reasoning efforts:")
+            print("  default (use the Codex CLI defaults)")
+            for model in models:
+                print(f"  {model.slug} ({', '.join(('default', *model.efforts))})")
+
+        model = effort = "default"
+        if dry_run == non_interactive == "0":
+            sys.stdin = os.fdopen(3)
+            model = input("Codex model [default]: ").strip() or "default"
+            effort = input("Codex reasoning effort [default]: ").strip() or "default"
+        validate_codex(model, effort)
+        settings["codex"] = {"model": model, "effort": effort}
+
+    if dry_run == "1":
+        print(f"[dry-run] Update {path} with mode 600: {json.dumps(settings)}")
+    else:
+        path.parent.mkdir(exist_ok=True)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            try:
+                runtime = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                runtime = {}
+            if not isinstance(runtime, dict):
+                raise ConfigError(f"{path} must contain a JSON object.")
+            if provider == "codex":
+                codex = runtime.get("codex", {})
+                if not isinstance(codex, dict):
+                    raise ConfigError(f"The codex setting in {path} must contain a JSON object.")
+                settings["codex"] = {**codex, **settings["codex"]}
+            runtime.update(settings)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                try:
+                    json.dump(runtime, stream, indent=2)
+                    stream.write("\n")
+                    stream.close()
+                    temporary.replace(path)
+                finally:
+                    temporary.unlink(missing_ok=True)
+        finally:
+            os.close(directory)
+except ConfigError as error:
+    sys.exit(f"Error: {error}")
+except EOFError:
+    sys.exit("Error: Input ended before Codex setup was complete.")
+except (OSError, ValueError, RecursionError):
+    sys.exit(f"Error: Could not update {path}. Check that it contains valid JSON and is writable.")
+PY
 
 run mkdir -p "${unit%/*}"
 if (( dry_run )); then

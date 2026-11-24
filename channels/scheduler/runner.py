@@ -28,6 +28,13 @@ from channels.telegram.api import TelegramAPI, TelegramTools, owner_id, redactor
 
 from .schedule import Job
 
+BIN = str(Path(__file__).resolve().parents[2] / "bin")
+if BIN not in sys.path:
+    sys.path.insert(0, BIN)
+
+from friday_config import load_runtime
+from friday_providers import CodexSettings, codex_agent_message, codex_exec_command, validate_codex
+
 LOG = logging.getLogger(__name__)
 OWNER_DM = os.environ.get("SLACK_OWNER_DM", "").strip() or "D0OWNERDM"
 SILENCE_MARKERS = {"[SILENT]", "SILENT", "NO_REPLY", "NO REPLY"}
@@ -94,6 +101,27 @@ def claude_command(job: Job) -> list[str]:
     if job.allowed_tools:
         command.extend(["--allowedTools", *job.allowed_tools])
     return command
+
+
+def scheduled_codex_command(root: Path, job: Job, defaults: CodexSettings) -> list[str]:
+    settings = CodexSettings(job.model or defaults.model, job.effort or defaults.effort)
+    validate_codex(settings.model, settings.effort)
+    can_write = any(rule.split("(", 1)[0] in {"Edit", "Write"} for rule in job.allowed_tools)
+    return codex_exec_command(
+        "codex", root, settings, job.prompt, sandbox="workspace-write" if can_write else "read-only",
+    )
+
+
+def codex_final_message(stdout: str) -> str:
+    answer = ""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if (message := codex_agent_message(event)) is not None:
+            answer = message
+    return answer
 
 
 def slack_request(method: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -377,6 +405,8 @@ class JobRunner:
     def _run_process(self, job: Job) -> Outcome:
         # The supervisor supplies the OAuth token. Channel credentials stay in the scheduler.
         keys = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TZ", "TMPDIR")
+        use_codex = False
+        label = job.run.capitalize()
         if job.run == "script":
             scripts = self._workspace_path("scripts")
             relative = Path(job.script)
@@ -388,11 +418,18 @@ class JobRunner:
                 cwd = path.parent
             argv = [sys.executable, str(path)]
         else:
-            argv, cwd = claude_command(job), self.root
-            keys += ("CLAUDE_CODE_OAUTH_TOKEN", "MCP_PROTOCOL_NEGOTIATION")
+            runtime = load_runtime(self.root / "config/runtime.json")
+            cwd = self.root
+            use_codex = runtime.provider == "codex"
+            if use_codex:
+                argv = scheduled_codex_command(self.root, job, runtime.codex)
+                label = "Codex"
+            else:
+                argv = claude_command(job)
+                keys += ("CLAUDE_CODE_OAUTH_TOKEN", "MCP_PROTOCOL_NEGOTIATION")
         env = {key: os.environ[key] for key in keys if key in os.environ}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        if job.run == "claude":
+        if job.run == "claude" and not use_codex:
             env["CLAUDE_CONFIG_DIR"] = str(self._prepare_claude_profile())
             token = oauth_token(self.root)
             if token:
@@ -400,7 +437,7 @@ class JobRunner:
         deadline = time.monotonic() + job.timeout
         with subprocess.Popen(
             argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if use_codex else subprocess.PIPE, start_new_session=True,
         ) as process:
             while True:
                 remaining = deadline - time.monotonic()
@@ -409,17 +446,23 @@ class JobRunner:
                         os.killpg(process.pid, signal.SIGKILL)
                     # Avoid waiting on pipes inherited by a descendant in another session.
                     process.stdout.close()
-                    process.stderr.close()
-                    return Outcome(False, "", f"{job.run.capitalize()} timed out after {job.timeout:g}s")
+                    if process.stderr is not None:
+                        process.stderr.close()
+                    return Outcome(False, "", f"{label} timed out after {job.timeout:g}s")
                 try:
                     stdout, stderr = process.communicate(timeout=min(0.2, remaining))
                     break
                 except subprocess.TimeoutExpired:
                     continue
-        output = self._redact(stdout.decode("utf-8", "replace"))
+        output = stdout.decode("utf-8", "replace")
+        if use_codex:
+            if process.returncode:
+                return Outcome(False, "", f"Codex exited with code {process.returncode}")
+            return Outcome(True, self._redact(codex_final_message(output)))
+        output = self._redact(output)
         if process.returncode == 0:
             return Outcome(True, output)
-        details = [f"{job.run.capitalize()} exited with code {process.returncode}"]
+        details = [f"{label} exited with code {process.returncode}"]
         err = self._redact(stderr.decode("utf-8", "replace")).strip()
         if err:
             details.append(f"stderr:\n{err}")

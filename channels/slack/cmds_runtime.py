@@ -18,6 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from channels.slack.commands import provider_settings
+
 Reply = Callable[[str], None]
 
 MAX_SKILLS = 30
@@ -154,27 +156,32 @@ def register(router: Any) -> dict[str, Callable[[str, str, Reply], None]]:
     def config(args: str, user: str, reply: Reply) -> None:
         saved = saved_runtime(router)
         live = supervisor_status(router)
-        model = saved.get("model", "claude-sonnet-5-5")
-        effort = saved.get("effort", "high")
+        provider, settings = provider_settings(saved)
+        model, effort = settings["model"], settings["effort"]
         info = guard_info(router)
         guard = "on" if info["enabled"] else "off"
         lines = ["*Friday runtime*"]
         if live is None:
-            lines.append("• Claude session: not reachable right now")
+            lines.append("• The supervisor is not reachable")
         else:
-            lines.append(f"• Running: `{live.get('model')}` / `{live.get('effort')}`, guard {live.get('guard')}, pid {live.get('pid')}, restarts {live.get('restarts')}")
-            if (live.get("model"), live.get("effort"), live.get("guard")) != (model, effort, guard):
+            active = live.get("provider", "claude")
+            lines.append(f"• Running `{active}` with `{live.get('model')}` / `{live.get('effort')}`, guard {live.get('guard')}, pid {live.get('pid')}, restarts {live.get('restarts')}")
+            if (active, live.get("model"), live.get("effort"), live.get("guard")) != (provider, model, effort, guard):
                 lines.append("• Saved settings differ from the running ones; they apply on the next restart (/restart)")
         file_note = "saved" if router.runtime_path.is_file() else "defaults, nothing saved yet"
-        lines.append(f"• Model `{model}` · effort `{effort}` — {file_note}")
-        lines.append(f"• Guard {guard.upper()}" + ("" if info["enabled"] else " (no hook, no approval prompts)")
-                     + f" · rules in .claude/settings.json: {info['counts']['allow']} allow · {info['counts']['ask']} ask · {info['counts']['deny']} deny")
+        lines.append(f"• Provider `{provider}` · model `{model}` · effort `{effort}` ({file_note})")
+        if provider == "codex":
+            sandbox = "workspace-write" if info["enabled"] else "sandbox bypassed"
+            lines.append(f"• Guard {guard.upper()} ({sandbox})")
+        else:
+            lines.append(f"• Guard {guard.upper()}" + ("" if info["enabled"] else " (no hook, no approval prompts)")
+                         + f" · rules in .claude/settings.json: {info['counts']['allow']} allow · {info['counts']['ask']} ask · {info['counts']['deny']} deny")
         times = saved.get("compact_at") or []
         lines.append(f"• Scheduled /compact: {', '.join(times) if times else 'none'} · timezone `{saved.get('tz', 'Asia/Kolkata')}`")
         lines.append(f"• Paused (freeze file): {'yes' if router.freeze_path.exists() else 'no'}")
         servers = mcp_servers(root)
         lines.append(f"• MCP servers: {', '.join(f'`{name}`' for name in servers) or 'none found'}")
-        lines.append("Change with /model, /reasoning, /approvals. /tools and /plugins list more.")
+        lines.append("Change settings with /provider, /model, /reasoning, and /approvals.")
         reply("\n".join(lines))
 
     def tools(args: str, user: str, reply: Reply) -> None:
@@ -209,10 +216,7 @@ def register(router: Any) -> dict[str, Callable[[str, str, Reply], None]]:
         ]))
 
     def codex(args: str, user: str, reply: Reply) -> None:
-        saved = saved_runtime(router)
-        reply(f"Friday runs on Claude Code, with model `{saved.get('model', 'claude-sonnet-5-5')}` and effort "
-              f"`{saved.get('effort', 'high')}`. There is no Codex runtime to switch on. "
-              "Use /model and /reasoning to change those.")
+        router.provider("status", user, reply)
 
     # plugins ---------------------------------------------------------------------------------------
     def plugins(args: str, user: str, reply: Reply) -> None:

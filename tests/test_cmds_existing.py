@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OWNER = "UOWNER"
 LOCAL = {
     "help", "commands", "status", "whoami", "version", "approve", "deny", "pause", "stop", "compress", "new",
-    "restart", "model", "reasoning", "approvals", "autoapprove", "sessions", "history", "save", "title", "resume",
+    "restart", "provider", "models", "model", "reasoning", "approvals", "autoapprove", "sessions", "history", "save", "title", "resume",
     "queue", "steer", "bg", "btw", "goal", "loop", "heartbeat",
 }
 PROMPT = (
@@ -277,7 +277,7 @@ def test_reasoning_values_match_claude_effort_choices(env):
     for level in ("low", "medium", "high", "xhigh", "max", "ultracode"):
         env.run(f"/reasoning {level.upper()}" if level == "xhigh" else f"/reasoning {level}")
         assert env.runtime["effort"] == level
-    assert env.run("/reasoning turbo") == ["Use /reasoning <low|medium|high|xhigh|max|ultracode>."]
+    assert env.run("/reasoning turbo") == ["Use /reasoning <low|medium|high|xhigh|max|ultracode|default>."]
     assert env.run("/reasoning --global high")[0].startswith("Use /reasoning")
     assert "effort is `ultracode`" in env.run("/reasoning")[0]
 
@@ -551,7 +551,7 @@ def test_command_text_edge_cases(env):
 def test_help_filters_and_caps(env):
     exact = env.run("/help model")
     assert len(exact) == 1 and exact[0].count("\n") == 0 and exact[0].startswith("`/model ")
-    assert "Show or change the Claude model" in exact[0]
+    assert "Show or change the configured provider's model" in exact[0]
     assert "(/reset)" in env.run("/help new")[0]
     assert env.run("/help zzzz") == ["No matching commands. Use /commands for the full list."]
     broad = env.run("/help e")[0]

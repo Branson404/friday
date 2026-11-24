@@ -8,11 +8,14 @@ import re
 import shlex
 import shutil
 import stat
+import sys
 import tempfile
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from friday_providers import MODEL_NAME, PROVIDERS, CodexSettings, ConfigError, validate_codex
 
 ROOT = Path(__file__).resolve().parents[1]
 MESSAGING_CHANNELS = ("friday-slack", "friday-telegram")
@@ -54,16 +57,14 @@ TELEGRAM_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USERS")
 EFFORTS = {"low", "medium", "high", "xhigh", "max", "ultracode"}
 
 
-class ConfigError(ValueError):
-    """Configuration errors safe to show without exposing file contents."""
-
-
 @dataclass(frozen=True)
 class Runtime:
     model: str = "claude-sonnet-5-5"
     effort: str = "high"
     compact_at: frozenset[str] = frozenset()
     tz: ZoneInfo = field(default_factory=lambda: ZoneInfo("Asia/Kolkata"))
+    provider: str = "claude"
+    codex: CodexSettings = field(default_factory=CodexSettings)
 
 
 def load_runtime(path: Path) -> Runtime:
@@ -78,12 +79,21 @@ def load_runtime(path: Path) -> Runtime:
     default = Runtime()
     model = data.get("model", default.model)
     effort = data.get("effort", default.effort)
+    provider = data.get("provider", default.provider)
+    codex = data.get("codex", {})
     times = data.get("compact_at", [])
     tz = data.get("tz", default.tz.key)
-    if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:@/+\-]*", model):
+    if not isinstance(model, str) or not MODEL_NAME.fullmatch(model):
         raise ConfigError("invalid model in config/runtime.json")
     if not isinstance(effort, str) or effort not in EFFORTS:
-        raise ConfigError("invalid effort in config/runtime.json")
+        raise ConfigError(f"invalid effort in config/runtime.json (valid choices: {', '.join(sorted(EFFORTS))})")
+    if provider not in PROVIDERS:
+        raise ConfigError(f"invalid provider in config/runtime.json (valid choices: {', '.join(PROVIDERS)})")
+    if not isinstance(codex, dict):
+        raise ConfigError("codex in config/runtime.json must be an object with model and effort settings")
+    codex_model = codex.get("model", default.codex.model)
+    codex_effort = codex.get("effort", default.codex.effort)
+    validate_codex(codex_model, codex_effort)
     if not isinstance(times, list) or any(
         not isinstance(item, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", item)
         for item in times
@@ -93,7 +103,7 @@ def load_runtime(path: Path) -> Runtime:
         zone = ZoneInfo(tz)
     except (ZoneInfoNotFoundError, TypeError, ValueError):
         raise ConfigError("tz must be an IANA timezone name") from None
-    return Runtime(model, effort, frozenset(times), zone)
+    return Runtime(model, effort, frozenset(times), zone, provider, CodexSettings(codex_model, codex_effort))
 
 
 def read_credentials(path: Path, keys: tuple[str, ...], *, optional: bool) -> dict[str, str]:
@@ -131,7 +141,7 @@ def read_credentials(path: Path, keys: tuple[str, ...], *, optional: bool) -> di
     return values
 
 
-def build_env(root: Path, *, offline: bool) -> dict[str, str]:
+def build_env(root: Path, *, offline: bool, provider: str = "claude") -> dict[str, str]:
     home = Path.home()
     paths = [part for part in os.environ.get("PATH", os.defpath).split(os.pathsep) if part.startswith("/")]
     config = root / "config"
@@ -155,6 +165,9 @@ def build_env(root: Path, *, offline: bool) -> dict[str, str]:
     if telegram_owner and not re.fullmatch(r"[0-9]*[1-9][0-9]*", telegram_owner):
         raise ConfigError("TELEGRAM_ALLOWED_USERS must contain one positive numeric Telegram user ID")
 
+    claude = (read_credentials(config / "claude.env", CLAUDE_KEYS, optional=offline)
+              if provider == "claude" else dict.fromkeys(CLAUDE_KEYS, ""))
+    codex_cache = os.environ.get("FRIDAY_CODEX_MODELS_CACHE")
     return {
         "HOME": str(home),
         "PATH": os.pathsep.join(dict.fromkeys([*paths, str(home / ".local/bin"), "/usr/local/bin", "/bin", "/usr/bin"])),
@@ -175,7 +188,8 @@ def build_env(root: Path, *, offline: bool) -> dict[str, str]:
         "FRIDAY_INJECT_PORT": os.environ.get("FRIDAY_INJECT_PORT", "8811"),
         "FRIDAY_TELEGRAM_INJECT_PORT": os.environ.get("FRIDAY_TELEGRAM_INJECT_PORT", "8812"),
         "FRIDAY_NOTIFY_ON_START": os.environ.get("FRIDAY_NOTIFY_ON_START", "0"),
-        **read_credentials(config / "claude.env", CLAUDE_KEYS, optional=offline),
+        **({"FRIDAY_CODEX_MODELS_CACHE": codex_cache} if codex_cache else {}),
+        **claude,
         **slack,
         **telegram,
     }
@@ -215,9 +229,27 @@ def find_claude(env: dict[str, str], stub: Path | None) -> str:
     return executable
 
 
+def find_codex(env: dict[str, str], stub: Path | None, *, offline: bool) -> str:
+    if offline and stub is None:
+        raise ConfigError("offline mode with provider codex requires --codex-bin")
+    executable = shutil.which(str(stub.resolve()) if stub is not None else "codex", path=env["PATH"])
+    if executable is None:
+        raise ConfigError("Codex executable is missing or cannot be executed")
+    if not offline and not (Path(env["HOME"]) / ".codex/auth.json").is_file():
+        raise ConfigError("Codex login is missing; run codex login as the Friday service user")
+    return executable
+
+
 def build_command(
     executable: str, root: Path, runtime: Runtime, *, resume: bool, channels: tuple[str, ...],
+    offline: bool = False,
 ) -> list[str]:
+    if runtime.provider == "codex":
+        bridge = Path(__file__).resolve().with_name("friday_codex.py")
+        command = [sys.executable, str(bridge), "--root", str(root)]
+        if offline:
+            command.extend(("--codex-bin", executable))
+        return command
     command = [
         executable, "--model", runtime.model, "--effort", runtime.effort,
         "--setting-sources", "project,local", "--strict-mcp-config",

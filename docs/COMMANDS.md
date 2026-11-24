@@ -24,10 +24,10 @@ Unavailable commands return their listed reason.
 | `bundles` | — | — | `/bundles`, `!bundles` | List the project skills in `.claude/skills` with their descriptions, and count the prompt commands. |
 | `busy` | — | `[status]` | `/busy`, `!busy` | Explain what happens to messages sent while Claude is working and point to `/steer`, `/queue` and `/stop`. There is no global mode to change. |
 | `clear` | — | — | `!clear` | Same as `/new`: restart Claude Code with a fresh, empty conversation. The old one stays available through `/resume`. |
-| `codex-runtime` | `codex_runtime` | — | `/codex-runtime`, `!codex-runtime` | Say what Friday runs on (Claude Code, with the current model and effort). There is no Codex runtime to switch. |
+| `codex-runtime` | `codex_runtime` | — | `/codex-runtime`, `!codex-runtime` | Show Friday's provider, model and effort. Use `/provider` to switch providers. |
 | `commands` | — | `[page]` | `/commands`, `!commands` | List commands in pages of 20. |
 | `compress` | `compact` | `[focus instructions]` | `/compress`, `!compress` | Submit `/compact` in the Claude Code terminal. |
-| `config` | — | — | `/config`, `!config` | Read-only summary: saved and running model, effort and guard state, guard rule counts, compaction times, pause state and MCP server names. No secrets. |
+| `config` | — | — | `/config`, `!config` | Show saved and running provider, model, effort, guard state, compaction times, pause state and MCP server names. |
 | `deny` | — | `[reason]` | `/deny`, `!deny` | Deny the latest pending request and optionally include a reason. |
 | `export` | — | `memory` | `!export` | `/export memory` sends a redacted JSON copy of memory, signals, proposals, experiments and the change log to your DM. |
 | `goal` | — | `[<goal> \| show \| clear]` | `/goal`, `!goal` | Forwarded to Claude. Set, show or clear the goal for this session. |
@@ -37,16 +37,18 @@ Unavailable commands return their listed reason.
 | `journey` | `learning`, `memory-graph` | `[list\|edit <id>\|delete <id>]` | `!journey` | Summarise what Friday has learned: memory counts by kind, the latest memories, open items and recent changes. `edit` and `delete` ask Claude, which confirms with you first. |
 | `kanban` | — | `[show\|add <idea>\|approve P<n>\|reject P<n>]` | `/kanban`, `!kanban` | Show Friday's backlog as a board: open signals, proposals, experiments and recently decided items. Any other subcommand goes to Claude, which confirms before moving anything. |
 | `loop` | `proactive` | `<interval and prompt> \| status \| pause \| resume \| stop` | `/loop`, `!loop` | Forwarded to Claude. Draft a recurring job in config/schedule.yaml (owner approves first). |
-| `model` | — | `[sonnet\|opus\|haiku\|fable\|claude-… ID \| reset]` | `/model`, `!model` | Show or change the interactive model. A change restarts the session. |
+| `model` | — | `[name\|default]` | `/model`, `!model` | Show or change the configured provider's model. Use `default` to reset it. A change restarts the session. |
+| `models` | — | — | `!models` | List models and their supported efforts for the configured provider. |
 | `new` | `reset` | — | `/new`, `!new` | Restart Claude Code with a fresh conversation. |
 | `pause` | — | `[off]` | `/pause`, `!pause` | Create the freeze file. Use `!pause off` to remove it. |
-| `platform` | — | `[list]` | `!platform` | `list` is the same as `/platforms`. `pause` and `resume` explain that Slack cannot be paused from inside Slack and point to `/pause`. |
-| `platforms` | `gateway` | — | `!platforms` | Show the single Slack connection and the Claude Code session (running, pid, uptime) and whether Friday is paused. No tokens. |
+| `platform` | — | `[list]` | `!platform` | `list` is the same as `/platforms`. `pause` and `resume` explain how to use `/pause` for all channels. |
+| `platforms` | `gateway` | — | `!platforms` | Show enabled messaging channels, the Claude Code session (running, pid, uptime) and whether Friday is paused. |
 | `plugins` | — | `[list]` | `!plugins` | Read-only list of plugins enabled in project settings or installed for the session. Installing or updating plugins is not done from Slack. |
+| `provider` | — | `[claude\|codex\|status]` | `!provider` | Show the configured provider or switch to Claude Code or Codex. A change restarts the session. |
 | `queue` | `q` | `<prompt>` | `/queue`, `!queue` | Forwarded to Claude. Hold this request and do it after the current task. |
-| `reasoning` | — | `[low\|medium\|high\|xhigh\|max\|ultracode\|reset]` | `/reasoning`, `!reasoning` | Show or change interactive effort. A change restarts the session. |
+| `reasoning` | — | `[level\|default]` | `/reasoning`, `!reasoning` | Show or change the configured provider's effort. Use `default` to reset it. A change restarts the session. |
 | `reload` | — | — | `!reload` | Restart Claude Code (conversation continues) so saved runtime settings, the command table, MCP servers and skills reload. Same effect as `/restart`. |
-| `reload-mcp` | `reload_mcp` | — | `/reload-mcp`, `!reload-mcp` | Restart Claude Code (conversation continues) so the MCP servers reload, including this Slack bridge. Same effect as `/restart`. |
+| `reload-mcp` | `reload_mcp` | — | `/reload-mcp`, `!reload-mcp` | Restart Claude Code (conversation continues) so the enabled MCP servers reload. Same effect as `/restart`. |
 | `reload-skills` | `reload_skills` | — | `!reload-skills` | Restart Claude Code (conversation continues) so edited skills and slash commands are picked up. Same effect as `/restart`. |
 | `restart` | — | — | `/restart`, `!restart` | Restart Claude Code and continue the latest conversation when available. |
 | `resume` | — | `<Claude Code session ID or title>` | `/resume`, `!resume` | Submit `/resume` in the Claude Code terminal. |
@@ -106,7 +108,7 @@ Unavailable commands return their listed reason.
 | `egress` | — | `[status]` | `!egress` | Friday has no outbound proxy to inspect. What it may send out is controlled by its guard hook and Claude's Approve/Deny buttons. To audit open ports or outbound connections, just ask me in chat. |
 | `fast` | — | — | `!fast` | Claude Code's fast mode is a per-session switch that can move Friday to a different, pricier model, and it resets whenever Friday restarts, so Friday does not drive it. Use /model to pick a model and /reasoning low for quicker replies. |
 | `focus` | — | `[on\|off\|status]` | `!focus` | Friday has no terminal screen, so there is no focus mode. Use Slack's own notification and Do Not Disturb settings, or /pause to stop Friday from acting until you resume it. |
-| `handoff` | — | `<platform>` | `!handoff` | Slack is the only channel Friday talks on, so there is nothing to hand a session over to. |
+| `handoff` | — | `<platform>` | `!handoff` | Enabled messaging channels share the same Friday session. You can continue the conversation from any enabled channel. |
 | `hatch` | `generate-pet` | `[description]` | `!hatch` | Friday has no terminal screen, so there are no on-screen pets to create. If you want an image, ask me in chat and say what you have in mind. |
 | `image` | — | `<path>` | `!image` | Friday cannot attach an image by file path. Attach the image to your Slack message and say what you want done with it; Friday receives the file details Slack sends. |
 | `import` | — | `<archive.tar.gz> [--name <name>]` | `!import` | Friday cannot import an archive from a Slack message, because restoring overwrites its memory and config. Use /snapshot restore <id> to stage a saved snapshot for inspection; applying it needs your explicit confirmation in chat. |

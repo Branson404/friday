@@ -11,7 +11,7 @@ Run terminal commands as the service user from the Friday checkout.
 | Restart | `systemctl --user restart friday.service` | `bin/fridayctl restart` |
 | Status | `systemctl --user status friday.service` | `bin/fridayctl status` |
 
-`systemctl --user restart friday.service` restarts the whole service. `bin/fridayctl restart` restarts the interactive Claude session through the running supervisor. Both use `--continue` when the supervisor finds a recent conversation. Run `bin/fridayctl restart --fresh` or send `!new` in Slack to start a fresh conversation. `!stop` sends Escape to interrupt the session.
+`systemctl --user restart friday.service` restarts the whole service. `bin/fridayctl restart` restarts the selected provider's session through the running supervisor. Claude Code continues a recent conversation when available, and Codex resumes its saved session. Run `bin/fridayctl restart --fresh` to start a fresh conversation. `!stop` sends Escape to interrupt Claude Code.
 
 - `logs/fridayd.log` records supervisor starts, restarts, and startup dialogs. Read its tail with `bin/fridayctl logs -n 50`.
 - `logs/slack.log` records Slack bridge startup and delivery errors.
@@ -22,9 +22,11 @@ Run terminal commands as the service user from the Friday checkout.
 
 Run `./install.sh --uninstall` to stop and disable Friday, remove its systemd user unit, and reload the user service manager. The checkout, credentials, and data stay in place. Use `./install.sh --uninstall --dry-run` to preview the commands.
 
-## Model and reasoning effort
+## Provider, model, and reasoning effort
 
-Edit the `model` and `effort` keys in `config/runtime.json` and run `bin/fridayctl restart`. Defaults are `claude-sonnet-5-5` and `high`. In Slack, use `!model <Claude-model-id>` or `!reasoning <level>`. Both commands save changes and request a session restart when needed. Call them without arguments to show the setting, or with `reset` to restore its default. Scheduled one-shot jobs use `claude-sonnet-5-5` with `high` effort.
+In the owner chat, use `/provider codex` or `/provider claude` to switch, and `/provider status` to see the saved provider. Use `/models` to list choices, `/model <name>` to select a model, and `/reasoning <level>` to set the effort. Call `/model` or `/reasoning` without arguments to see the saved setting, or pass `default` to restore the default. If Codex rejects a new model because of the saved effort, run `/reasoning default` before changing models. In Slack, use the `!` forms or the `/friday` command if individual slash commands are unavailable.
+
+On the host, edit `config/runtime.json` and run `bin/fridayctl restart`. Set `provider` to `claude` or `codex`. Claude Code uses the top-level `model` and `effort`, which default to `claude-sonnet-5-5` and `high`. Codex uses `codex.model` and `codex.effort`, where `default` defers to the CLI. Check the running values with `bin/fridayctl status`. Scheduled jobs with `run: claude` use the selected provider. [Provider settings and scheduled overrides](PROVIDERS.md)
 
 ## Schedules
 
@@ -52,6 +54,8 @@ The interactive profile lives under `runtime/claude/`. On startup the supervisor
 
 | Symptom | Checks |
 | --- | --- |
+| Codex fails preflight | Check `bin/fridayctl logs`. Put `codex` on the service user's `PATH` and run `codex login` as that user to create `~/.codex/auth.json`. |
+| Codex model list is unavailable | Friday reads `~/.codex/models_cache.json` by default, or the file named by `FRIDAY_CODEX_MODELS_CACHE`. Check that the service user can read the cache. You can use `default` or enter a model slug and effort manually while the cache is unavailable. |
 | Claude reports that channels are unavailable | Use `bin/fridayctl screen` and `logs/fridayd.log` to check whether the interactive profile finished onboarding and the channel dialogs were accepted. |
 | Slack gets no replies | Check `logs/slack.log` for connection or posting errors, and `bin/fridayctl status` for the session PID and restart status. Confirm the sender matches `SLACK_ALLOWED_USERS`. Try `!status` and inspect the owner DM for a pending approval. In a channel, confirm the app is a member. |
 | A one-shot job says the workspace has not been trusted | Check the job archive and verify that `runtime/scheduler-claude/.claude.json` is valid JSON with onboarding complete and the workspace's trust flag set. An unreadable or invalid profile prevents the runner from starting the job. |

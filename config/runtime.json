@@ -1,0 +1,7 @@
+{
+  "provider": "claude",
+  "codex": {
+    "model": "default",
+    "effort": "default"
+  }
+}

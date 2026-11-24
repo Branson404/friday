@@ -370,14 +370,31 @@
     "name": "config",
     "tier": "local",
     "handler": "runtime_config",
-    "behavior": "Read-only summary: saved and running model, effort and guard state, guard rule counts, compaction times, pause state and MCP server names. No secrets."
+    "behavior": "Show saved and running provider, model, effort, guard state, compaction times, pause state and MCP server names."
+  },
+  {
+    "name": "provider",
+    "aliases": [],
+    "args_hint": "[claude|codex|status]",
+    "tier": "local",
+    "handler": "provider",
+    "behavior": "Show the configured provider or switch to Claude Code or Codex. A change restarts the session."
+  },
+  {
+    "name": "models",
+    "aliases": [],
+    "args_hint": "",
+    "tier": "local",
+    "handler": "models",
+    "behavior": "List models and their supported efforts for the configured provider."
   },
   {
     "name": "model",
     "aliases": [],
-    "args_hint": "[sonnet|opus|haiku|fable|claude-… ID | reset]",
+    "args_hint": "[name|default]",
     "tier": "local",
-    "handler": "model"
+    "handler": "model",
+    "behavior": "Show or change the configured provider's model. Use `default` to reset it. A change restarts the session."
   },
   {
     "aliases": [
@@ -387,7 +404,7 @@
     "name": "codex-runtime",
     "tier": "local",
     "handler": "runtime_codex",
-    "behavior": "Say what Friday runs on (Claude Code, with the current model and effort). There is no Codex runtime to switch."
+    "behavior": "Show Friday's provider, model and effort. Use `/provider` to switch providers."
   },
   {
     "name": "personality",
@@ -474,9 +491,10 @@
   {
     "name": "reasoning",
     "aliases": [],
-    "args_hint": "[low|medium|high|xhigh|max|ultracode|reset]",
+    "args_hint": "[level|default]",
     "tier": "local",
-    "handler": "reasoning"
+    "handler": "reasoning",
+    "behavior": "Show or change the configured provider's effort. Use `default` to reset it. A change restarts the session."
   },
   {
     "aliases": [],

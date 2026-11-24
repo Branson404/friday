@@ -21,7 +21,7 @@ def test_command_reference_lists_each_registered_command_once_in_its_tier():
         row = re.match(r"^\| `([a-z0-9_-]+)` \|", line)
         if row:
             observed[tier, row[1]] += 1
-    assert sum(expected.values()) == 106
+    assert sum(expected.values()) == 108
     assert set(expected.values()) == {1}
     assert observed == expected
 

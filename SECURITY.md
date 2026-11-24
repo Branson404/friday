@@ -16,6 +16,10 @@ answer on scope, as soon as the maintainers can manage.
 - By default Friday starts Claude Code with `--dangerously-skip-permissions`. That is documented
   behaviour, not a vulnerability. The optional guard (`guard` in `.claude/settings.json`) is not a
   sandbox. Run Friday on a dedicated machine or Linux user.
+- With Codex, the Claude `PreToolUse` guard hook and Friday approval buttons do not apply. Codex
+  sandbox flags provide the only enforcement for tool permissions. With the guard on, interactive
+  turns use `--sandbox workspace-write`. With the guard off, they bypass the sandbox and approvals.
+  Scheduled `run: claude` jobs under Codex use `read-only` or `workspace-write`.
 - Credentials live in `config/slack.env` and `config/claude.env`. Use regular files with mode `0600`,
   owned by the service user, and keep them out of version control. If a token leaks, rotate it first, then report.
 - Reports about the Slack bridge accepting a sender other than `SLACK_ALLOWED_USERS`, secret

@@ -43,6 +43,8 @@ class Job:
     timeout: float = 3600
     permission_mode: str = "dontAsk"
     allowed_tools: tuple[str, ...] = ()
+    model: str | None = None
+    effort: str | None = None
 
     def summary(self) -> dict[str, Any]:
         summary = {
@@ -128,6 +130,9 @@ def _parse_job(entry: Any, default_tz: ZoneInfo) -> Job:
         for tool in tools
     ):
         raise ValueError(f"{job_id}: invalid allowed_tools rule")
+    for field in ("model", "effort"):
+        if field in entry and not _nonempty(entry[field]):
+            raise ValueError(f"{job_id}: expected a nonempty {field}")
     return Job(
         id=job_id,
         name=name,
@@ -145,6 +150,8 @@ def _parse_job(entry: Any, default_tz: ZoneInfo) -> Job:
         timeout=3600 if run == "script" else timeout,
         permission_mode=mode,
         allowed_tools=tuple(tools),
+        model=entry.get("model"),
+        effort=entry.get("effort"),
     )
 
 

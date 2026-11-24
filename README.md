@@ -1,32 +1,32 @@
 # Friday
 
-An always-on Claude Code session you talk to in Slack or Telegram.
+An always-on Claude Code or Codex session you talk to in Slack or Telegram.
 
 ## What it is
 
-Friday keeps one interactive Claude Code session running on a Linux host. DM it from Slack or Telegram to check on work, continue a conversation, or ask it to use the tools on that host. The supervisor keeps the session available between messages, and the scheduler can run recurring work while you are away.
+Friday keeps one interactive session running on a Linux host. DM it from Slack or Telegram to check on work, continue a conversation, or ask it to use the tools on that host. The supervisor keeps the session available between messages, and the scheduler can run recurring work while you are away.
 
 ## Features
 
-- Guided setup for the Claude Code OAuth token, messaging channels, and systemd user service.
+- Guided setup for Claude Code or Codex, messaging channels, and the systemd user service.
 - Slack DMs, mentions, thread replies, and commands over Socket Mode.
 - Telegram private chats and commands through the Bot API.
-- A PTY supervisor and a local control CLI for checking, interrupting, and restarting the session.
-- Scheduled scripts, isolated Claude runs, and prompts to the live session, with configurable Slack and Telegram delivery.
+- A local control CLI for checking and restarting either provider and interrupting Claude Code sessions.
+- Scheduled scripts, isolated provider runs, and prompts to the live session, with configurable Slack and Telegram delivery.
 - SQLite memory for decisions and preferences, cookies for task checkpoints, and a read-only conversation archive.
-- An optional permission guard with approval requests delivered to the owner in Slack or Telegram.
+- An optional permission guard for Claude Code with approval requests delivered to the owner in Slack or Telegram.
 - A [command reference](docs/COMMANDS.md) covering 75 local and prompt commands. Use `!help` to find a command or `!name` in threads where Slack slash commands are unavailable.
 
 ## How it works
 
 ```text
-Slack or Telegram <--> Channel MCP bridge <--> Claude Code <--> PTY supervisor
-                                                    ^
-                                                    |
-                                               Scheduler MCP
+Slack or Telegram <--> Channel MCP servers <--> Claude Code or Codex
+                                                        ^
+                                                        |
+                                                   Scheduler MCP
 ```
 
-The [systemd user unit](systemd/friday.service) runs [the supervisor](bin/fridayd.py), which starts Claude Code with the configured channel bridges and scheduler as MCP servers. Each bridge verifies the sender against the configured owner ID, handles local commands, and forwards other requests to Claude. Claude sends replies through the channel's MCP server. The scheduler runs jobs and routes their output according to the schedule.
+The systemd user unit runs the supervisor, which starts the selected provider with the configured channel and scheduler MCP servers. Each channel verifies the sender against the configured owner ID and handles local commands. Claude Code replies through the channel MCP server, while the Codex bridge delivers the final response from each turn. The scheduler runs jobs and routes their output according to the schedule. [User unit](systemd/friday.service) · [Supervisor](bin/fridayd.py)
 
 ## Quickstart
 
@@ -34,9 +34,9 @@ The [systemd user unit](systemd/friday.service) runs [the supervisor](bin/friday
 ./install.sh
 ```
 
-Run this from the cloned checkout on a Linux host with systemd user services, Python 3.12 or newer, and Claude Code on your `PATH`.
+Run this from the cloned checkout on a Linux host with systemd user services and Python 3.12 or newer. Put the selected provider's CLI on the service user's `PATH`.
 
-The installer guides you through generating a Claude Code OAuth token with `claude setup-token`, setting up at least one messaging channel, and starting the user service. Send the bot a DM and try `!status` when setup completes.
+Choose Claude Code (the default) and generate an OAuth token with `claude setup-token`, or run `codex login` as the service user before choosing Codex. Use `--provider codex` to select it directly, or set `FRIDAY_INSTALL_PROVIDER=codex` for non-interactive installation. The installer sets up at least one messaging channel and starts the user service. Send the bot a DM and try `!status` when setup completes.
 
 Use `./install.sh --channels slack,telegram` to set up both channels, `--dry-run` to preview the actions, or `-h` to list the environment variables for `--non-interactive` setup. Use `--reconfigure` to replace saved credentials. If Friday is already running, restart the service with `systemctl --user restart friday.service` after changing its configuration.
 
@@ -109,6 +109,23 @@ Configure at least one channel. Both can run together.
 - **Slack** uses a Slack app with Socket Mode. [Slack app setup](docs/SLACK-APP.md)
 - **Telegram** uses a bot created through `@BotFather` and your numeric private chat ID. [Telegram setup and channel configuration](docs/CHANNELS.md)
 
+## Providers
+
+In the owner chat, use `/provider codex` or `/provider claude` to switch. `/models` lists the selected provider's choices, `/model <name>` selects a model, and `/reasoning <level>` sets the effort. These commands also accept `!` in place of `/` in Slack.
+
+To configure the provider on the host, edit `config/runtime.json` and run `bin/fridayctl restart`.
+
+```json
+{
+  "provider": "codex",
+  "model": "claude-sonnet-5-5",
+  "effort": "high",
+  "codex": {"model": "default", "effort": "default"}
+}
+```
+
+The top-level `model` and `effort` apply to Claude Code. The `codex` settings use `default` to defer to the Codex CLI. Codex processes turns one at a time and lacks Friday's approval buttons, Claude guard hook, and live interrupt. [Provider guide](docs/PROVIDERS.md)
+
 ## Safety model
 
 - **Guard off by default.** Friday launches Claude Code with `--dangerously-skip-permissions`. In this mode the session has no approval prompts or guard hook. The model is expected to follow the hard stops and authority rules in the [operating manual](CLAUDE.md).
@@ -120,7 +137,7 @@ The guard is not a sandbox. It cannot constrain every action available to the se
 
 ## Configuration
 
-- **Runtime.** Create `config/runtime.json` to override the launcher defaults of `claude-sonnet-5-5` and `high` with the `model` and `effort` keys. Restart the session with `bin/fridayctl restart`, or set them from Slack using `/model` and `/reasoning`.
+- **Runtime.** Use `config/runtime.json` to configure the provider, model, and effort. [Provider settings](#providers)
 - **Schedules.** The scheduler reads `config/schedule.yaml`. Review each job's action, timing, and delivery target before enabling it. The [runbook](docs/RUNBOOK.md#schedules) describes supported job types and settings.
 - **Memory.** [`scripts/memory.py`](scripts/memory.py) manages `data/friday.db`. Use `scripts/memory.py recall` to inspect active memory. [`scripts/cookie.py`](scripts/cookie.py) saves task checkpoints, and [`scripts/history.py`](scripts/history.py) reads `data/history.db` when an archive is present.
 
@@ -136,7 +153,7 @@ python tools/gen_command_table.py --write
 
 ## Operations
 
-Use `systemctl --user status friday.service` for the service or `bin/fridayctl status` for the Claude session. The [operator runbook](docs/RUNBOOK.md) covers logs, restarts, token rotation, and troubleshooting.
+Use `systemctl --user status friday.service` for the service or `bin/fridayctl status` for the session. The operator runbook covers logs, restarts, token rotation, and troubleshooting. [Operator runbook](docs/RUNBOOK.md)
 
 ## Development
 
@@ -151,7 +168,7 @@ The test configuration defaults `FRIDAY_OFFLINE` to `1`.
 
 ## Limitations
 
-Friday is alpha and is designed for one owner per configured channel, identified by `SLACK_ALLOWED_USERS` or `TELEGRAM_ALLOWED_USERS`. It depends on a working Claude Code CLI and at least one configured channel. Users are responsible for following the terms of Anthropic and their messaging provider. Friday has no affiliation with Anthropic, Slack, or Telegram.
+Friday is alpha and is designed for one owner per configured channel, identified by `SLACK_ALLOWED_USERS` or `TELEGRAM_ALLOWED_USERS`. It depends on a working CLI for the selected provider and at least one configured channel. Users are responsible for following the terms of their AI and messaging providers. Friday has no affiliation with Anthropic, OpenAI, Slack, or Telegram.
 
 ## Contributing
 
