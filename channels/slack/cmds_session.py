@@ -87,6 +87,9 @@ def register(router):
     lock = threading.Lock()
 
     def sethome(args: str, user: str, reply) -> None:
+        if router.platform != "Slack":
+            reply("Use /sethome in Slack to manage the Slack home channel.")
+            return
         here = router.current_event().get("channel", "")
         arg = args.strip()
         try:

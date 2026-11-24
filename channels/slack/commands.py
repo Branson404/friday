@@ -108,8 +108,8 @@ LOCAL_SUMMARIES = {
     "help": "Show how to use commands, or filter them by name.",
     "commands": "List every command, one page at a time.",
     "status": "Show whether Claude Code is running, its settings, and whether Friday is paused.",
-    "whoami": "Show the Slack user ID Friday recognises as the owner.",
-    "version": "Show the Slack channel server version.",
+    "whoami": "Show the user ID Friday recognises as the owner.",
+    "version": "Show the current channel server version.",
     "approve": "Approve the latest pending permission request.",
     "deny": "Deny the latest pending permission request, with an optional reason.",
     "pause": "Make Friday read-only until you run /pause off.",
@@ -211,12 +211,14 @@ class CommandRouter:
         verdict: Callable[[str, str, bool], str],
         export: Callable[[Path, str], None],
         redact: Callable[[str], str],
+        platform: str = "Slack",
     ) -> None:
         self.root = root
         self.version = version
         self.verdict = verdict
         self.export = export
         self.redact = redact
+        self.platform = platform
         self.runtime_lock = threading.Lock()
         self.socket_path = root / "runtime/ctl.sock"
         self.runtime_path = root / "config/runtime.json"
@@ -234,7 +236,7 @@ class CommandRouter:
             "commands": self.list_commands,
             "status": self.status,
             "whoami": lambda args, user, reply: reply(f"Friday owner ({user})."),
-            "version": lambda args, user, reply: reply(f"Friday Slack channel {self.version}."),
+            "version": lambda args, user, reply: reply(f"Friday {self.platform} channel {self.version}."),
             "approve": lambda args, user, reply: reply(self.verdict("allow", args, False)),
             "deny": lambda args, user, reply: reply(self.verdict("deny", args, False)),
             "pause": self.pause,
@@ -333,7 +335,7 @@ class CommandRouter:
         self._ctx.event, self._ctx.forward = event, forward
         tier = entry["tier"]
         if tier == "na":
-            reply(f"n/a on Slack/Claude Code: {entry['reason']}")
+            reply(f"n/a on {self.platform}/Claude Code: {entry['reason']}")
             return
         handler = entry["handler"]
         if handler in REQUIRES_ARGS and not args:
@@ -372,8 +374,9 @@ class CommandRouter:
                 lines.append(f"… {len(entries) - HELP_MATCHES} more matches. Narrow the filter or use /commands.")
             reply("\n".join(lines) or "No matching commands. Use /commands for the full list.")
             return
+        usage = "/friday <command> or !<command>" if self.platform == "Slack" else "!<command>"
         reply(
-            "Use /friday <command> or !<command> in Slack. "
+            f"Use {usage} in {self.platform}. "
             "Try /commands for the full list or /help <name> to look up one command.\n"
             "Most used: `/status`, `/new`, `/restart`, `/stop`, `/model`, `/approvals`, `/history`, `/plan`."
         )
@@ -424,7 +427,7 @@ class CommandRouter:
         result = supervisor_request(self.socket_path, cmd="status")
         status = result.get("result", result)
         status = status if isinstance(status, dict) else {}
-        fields = ("pid", "uptime", "restarts", "model", "effort", "guard", "retry_in")
+        fields = ("pid", "uptime", "restarts", "model", "effort", "guard", "channels", "retry_in")
         values = {key: status[key] for key in fields if key in status}
         paused = self.freeze_path.exists()
         values["paused"] = paused
@@ -477,7 +480,7 @@ class CommandRouter:
         reply(
             "Friday is already paused. Use /pause off to resume." if already else
             "Friday paused: read-only (no edits, installs or restarts) until you run /pause off. "
-            "Slack replies and read-only checks still work."
+            f"{self.platform} replies and read-only checks still work."
         )
 
     def setting(self, key: str, args: str, reply: Reply) -> None:

@@ -94,7 +94,7 @@
     "args_hint": "<platform>",
     "name": "handoff",
     "tier": "na",
-    "reason": "Slack is the only channel Friday talks on, so there is nothing to hand a session over to."
+    "reason": "Enabled messaging channels share the same Friday session. You can continue the conversation from any enabled channel."
   },
   {
     "aliases": [
@@ -653,7 +653,7 @@
     "name": "reload-mcp",
     "tier": "local",
     "handler": "runtime_reload_mcp",
-    "behavior": "Restart Claude Code (conversation continues) so the MCP servers reload, including this Slack bridge. Same effect as `/restart`."
+    "behavior": "Restart Claude Code (conversation continues) so the enabled MCP servers reload. Same effect as `/restart`."
   },
   {
     "aliases": [
@@ -753,7 +753,7 @@
     "name": "platforms",
     "tier": "local",
     "handler": "runtime_platforms",
-    "behavior": "Show the single Slack connection and the Claude Code session (running, pid, uptime) and whether Friday is paused. No tokens."
+    "behavior": "Show enabled messaging channels, the Claude Code session (running, pid, uptime) and whether Friday is paused."
   },
   {
     "aliases": [],
@@ -761,7 +761,7 @@
     "name": "platform",
     "tier": "local",
     "handler": "runtime_platform",
-    "behavior": "`list` is the same as `/platforms`. `pause` and `resume` explain that Slack cannot be paused from inside Slack and point to `/pause`."
+    "behavior": "`list` is the same as `/platforms`. `pause` and `resume` explain how to use `/pause` for all channels."
   },
   {
     "aliases": [],

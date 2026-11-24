@@ -24,13 +24,15 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.request import Request, urlopen
 
+from channels.telegram.api import TelegramAPI, TelegramTools, owner_id, redactor
+
 from .schedule import Job
 
 LOG = logging.getLogger(__name__)
 OWNER_DM = os.environ.get("SLACK_OWNER_DM", "").strip() or "D0OWNERDM"
 SILENCE_MARKERS = {"[SILENT]", "SILENT", "NO_REPLY", "NO REPLY"}
-TOKEN_PATTERN = re.compile(r"\b(?:xox[baprs]-|xapp-|sk-ant-)[A-Za-z0-9_-]+")
-SECRETS = ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
+TOKEN_PATTERN = re.compile(r"\b(?:xox[baprs]-|xapp-|sk-ant-)[A-Za-z0-9_-]+|[0-9]{6,}:[A-Za-z0-9_-]{30,}")
+SECRETS = ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "TELEGRAM_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
 
 
 def oauth_token(root: Path) -> str:
@@ -94,25 +96,38 @@ def claude_command(job: Job) -> list[str]:
     return command
 
 
-def post_to_slack(channel: str, text: str) -> None:
+def slack_request(method: str, body: dict[str, Any]) -> dict[str, Any]:
     token = os.environ.get("SLACK_BOT_TOKEN")
     if not token:
         raise RuntimeError("SLACK_BOT_TOKEN is missing")
+    request = Request(
+        f"https://slack.com/api/{method}",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=10) as response:
+        result = json.load(response)
+    if not isinstance(result, dict) or not result.get("ok"):
+        raise RuntimeError(f"Slack rejected {method}")
+    return result
+
+
+def post_to_slack(channel: str, text: str) -> None:
     for offset in range(0, len(text), 3500):
-        body = json.dumps({
+        slack_request("chat.postMessage", {
             "channel": channel,
             "text": text[offset:offset + 3500],
             "unfurl_links": False,
             "unfurl_media": False,
         })
-        request = Request(
-            "https://slack.com/api/chat.postMessage",
-            data=body.encode("utf-8"),
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        )
-        with urlopen(request, timeout=10) as response:
-            if not json.load(response).get("ok"):
-                raise RuntimeError("Slack rejected chat.postMessage")
+
+
+def post_to_telegram(text: str) -> None:
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is missing")
+    owner = owner_id(os.environ.get("TELEGRAM_ALLOWED_USERS", ""))
+    TelegramTools(TelegramAPI(token), owner, redactor(os.environ)).send_telegram_message(text)
 
 
 def type_in_tui(path: Path, text: str) -> None:
@@ -147,6 +162,10 @@ class JobRunner:
         self.notify = notify
         self.post = post
         self.now = now
+        slack_enabled = os.environ.get("FRIDAY_SLACK_ENABLED")
+        self.slack_enabled = slack_enabled == "1" if slack_enabled is not None else (
+            bool(os.environ.get("SLACK_BOT_TOKEN")) or not os.environ.get("TELEGRAM_BOT_TOKEN")
+        )
         self.stopping = threading.Event()
         self.worker_lock = threading.Lock()
         self.workers: set[threading.Thread] = set()
@@ -222,9 +241,20 @@ class JobRunner:
             temporary.unlink(missing_ok=True)
 
     def _deliver(self, target: str, output: str) -> None:
-        if target == "local" or self.stopping.is_set():
+        if target == "local" or self.offline or self.stopping.is_set():
             return
-        channel = {"dm": OWNER_DM, "home": os.environ.get("SLACK_HOME_CHANNEL")}.get(target, target)
+        output = self._redact(output)
+        if target == "telegram" or (target == "dm" and not self.slack_enabled):
+            post_to_telegram(output)
+            return
+        channel = target
+        if target == "dm":
+            channel = os.environ.get("SLACK_OWNER_DM", "").strip()
+            owner = os.environ.get("SLACK_ALLOWED_USERS", "").strip()
+            if not channel:
+                channel = slack_request("conversations.open", {"users": owner})["channel"]["id"] if owner else OWNER_DM
+        elif target == "home":
+            channel = os.environ.get("SLACK_HOME_CHANNEL")
         if not channel:
             raise RuntimeError("SLACK_HOME_CHANNEL is missing")
         self.post(channel, output)
@@ -345,7 +375,7 @@ class JobRunner:
                 self._deliver(job.deliver, outcome.output)
 
     def _run_process(self, job: Job) -> Outcome:
-        # The supervisor supplies the OAuth token; never pass Slack credentials to jobs.
+        # The supervisor supplies the OAuth token. Channel credentials stay in the scheduler.
         keys = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TZ", "TMPDIR")
         if job.run == "script":
             scripts = self._workspace_path("scripts")

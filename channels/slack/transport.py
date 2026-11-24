@@ -20,9 +20,9 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 RESPONSE_URL = re.compile(r"https://(?:[a-z0-9-]+\.)*slack\.com/[\w/.-]+")
 RESPONSE_USES = 5  # Slack accepts at most five posts to one response_url (valid for 30 minutes)
 CREDENTIALS = re.compile(
-    r"(?i)\b(?:xox[baprs]-[\w-]+|sk-ant-[\w-]+|gh[pousr]_[a-z0-9_]+|"
+    r"(?i)\b(?:xox[baprs]-[\w-]+|xapp-[\w-]+|sk-ant-[\w-]+|gh[pousr]_[a-z0-9_]+|"
     r"github_pat_[a-z0-9_]+|(?:AKIA|ASIA)[A-Z0-9]{16}|"
-    r"bearer\s+[\w.+/=-]+)\b"
+    r"bearer\s+[\w.+/=-]+)\b|[0-9]{6,}:[A-Za-z0-9_-]{30,}"
 )
 SECRET_ASSIGNMENT = re.compile(
     r"""(?ix)(\b[\w.-]*(?:token|password|passwd|secret|api[_-]?key|credential)[\w.-]*["']?\s*[:=]\s*)"""

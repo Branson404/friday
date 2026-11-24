@@ -90,7 +90,7 @@ def main() -> int:
             if readable:
                 return 1
     if Path("runtime/mcp-consent").exists():
-        for name in ("friday-slack", "friday-scheduler"):
+        for name in (arg.removeprefix("server:") for arg in sys.argv if arg.startswith("server:")):
             output(f"\x1b[2JNew MCP server found in this project: {name}\n")
             output("❯ 1. Use this MCP server\n  2. Use this and all future MCP servers\n  3. Continue without this MCP server\n")
             event("mcp_answer", name=name, key=os.read(0, 1).hex())

@@ -89,7 +89,8 @@ def guard_info(router: Any) -> dict[str, Any]:
 
 
 def mcp_servers(root: Path) -> list[str]:
-    data = read_json(root / "config/mcp.json")
+    generated = root / "runtime/mcp.generated.json"
+    data = read_json(generated if generated.is_file() else root / "config/mcp.json")
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     return sorted(servers) if isinstance(servers, dict) else []  # names only; the env block holds tokens
 
@@ -262,8 +263,14 @@ def register(router: Any) -> dict[str, Callable[[str, str, Reply], None]]:
     def platforms(args: str, user: str, reply: Reply) -> None:
         live = supervisor_status(router)
         offline = os.environ.get("FRIDAY_OFFLINE") == "1"
-        lines = ["*Platforms*",
-                 "• `slack` — connected" + (" (offline test harness)" if offline else " (Socket Mode); you are talking to Friday over it. It is the only platform.")]
+        lines = ["*Platforms*"]
+        current = router.platform.lower()
+        channels = (live or {}).get("channels", [f"friday-{current}"])
+        for name in ("slack", "telegram"):
+            if f"friday-{name}" in channels:
+                status = "connected" if name == current else "enabled"
+                mode = "offline test harness" if offline else {"slack": "Socket Mode", "telegram": "long polling"}[name]
+                lines.append(f"• `{name}` — {status} ({mode})")
         if live is None:
             lines.append("• Claude Code session — not reachable right now")
         else:
@@ -276,10 +283,10 @@ def register(router: Any) -> dict[str, Callable[[str, str, Reply], None]]:
         if action in ("", "list", "status"):
             platforms(args, user, reply)
         elif action in ("pause", "resume"):
-            reply("Friday has one connection, Slack, and cannot pause it from inside Slack (it would cut you off). "
-                  "/pause freezes what Friday may do (read-only) while it keeps answering here; /pause off lifts it.")
+            reply("Friday cannot pause individual messaging channels from chat. "
+                  "/pause freezes what Friday may do (read-only) while it keeps answering here. Use /pause off to resume.")
         else:
-            reply("Use /platform list. Friday has a single platform, Slack.")
+            reply("Use /platform list to see the enabled messaging channels.")
 
     # update ----------------------------------------------------------------------------------------
     def update(args: str, user: str, reply: Reply) -> None:
@@ -300,7 +307,7 @@ def register(router: Any) -> dict[str, Callable[[str, str, Reply], None]]:
         "runtime_yolo": yolo, "runtime_busy": busy, "runtime_config": config, "runtime_tools": tools,
         "runtime_toolsets": toolsets, "runtime_codex": codex, "runtime_plugins": plugins,
         "runtime_reload": reloader("config/runtime.json, the command table, MCP servers and skills"),
-        "runtime_reload_mcp": reloader("the MCP servers (Slack bridge and scheduler) and their config"),
+        "runtime_reload_mcp": reloader("the MCP servers and their config"),
         "runtime_reload_skills": reloader("skills and slash commands"),
         "runtime_bundles": bundles, "runtime_platforms": platforms, "runtime_platform": platform,
         "runtime_update": update,

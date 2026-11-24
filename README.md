@@ -1,40 +1,56 @@
 # Friday
 
-An always-on Claude Code session you talk to in Slack.
+An always-on Claude Code session you talk to in Slack or Telegram.
 
 ## What it is
 
-Friday keeps one interactive Claude Code session running on a Linux host. DM it from Slack to check on work, continue a conversation, or ask it to use the tools on that host. The supervisor keeps the session available between messages, and the scheduler can run recurring work while you are away.
+Friday keeps one interactive Claude Code session running on a Linux host. DM it from Slack or Telegram to check on work, continue a conversation, or ask it to use the tools on that host. The supervisor keeps the session available between messages, and the scheduler can run recurring work while you are away.
 
 ## Features
 
+- Guided setup for the Claude Code OAuth token, messaging channels, and systemd user service.
 - Slack DMs, mentions, thread replies, and commands over Socket Mode.
+- Telegram private chats and commands through the Bot API.
 - A PTY supervisor and a local control CLI for checking, interrupting, and restarting the session.
-- Scheduled scripts, isolated Claude runs, and prompts to the live session, with configurable Slack delivery.
+- Scheduled scripts, isolated Claude runs, and prompts to the live session, with configurable Slack and Telegram delivery.
 - SQLite memory for decisions and preferences, cookies for task checkpoints, and a read-only conversation archive.
-- An optional permission guard with approval requests delivered to the owner in Slack.
+- An optional permission guard with approval requests delivered to the owner in Slack or Telegram.
 - A [command reference](docs/COMMANDS.md) covering 75 local and prompt commands. Use `!help` to find a command or `!name` in threads where Slack slash commands are unavailable.
 
 ## How it works
 
 ```text
-Slack <--> Slack MCP bridge <--> Claude Code <--> PTY supervisor
-                                     ^
-                                     |
-                                Scheduler MCP
+Slack or Telegram <--> Channel MCP bridge <--> Claude Code <--> PTY supervisor
+                                                    ^
+                                                    |
+                                               Scheduler MCP
 ```
 
-The [systemd user unit](systemd/friday.service) runs [the supervisor](bin/fridayd.py), which starts Claude Code with the Slack bridge and scheduler as MCP servers. The bridge verifies the sender against the configured owner ID, handles local commands, and forwards other requests to Claude. Claude sends replies through the Slack MCP server. The scheduler runs jobs and routes their output according to the schedule.
+The [systemd user unit](systemd/friday.service) runs [the supervisor](bin/fridayd.py), which starts Claude Code with the configured channel bridges and scheduler as MCP servers. Each bridge verifies the sender against the configured owner ID, handles local commands, and forwards other requests to Claude. Claude sends replies through the channel's MCP server. The scheduler runs jobs and routes their output according to the schedule.
 
 ## Quickstart
 
-### Prerequisites
+```bash
+./install.sh
+```
+
+Run this from the cloned checkout on a Linux host with systemd user services, Python 3.12 or newer, and Claude Code on your `PATH`.
+
+The installer guides you through generating a Claude Code OAuth token with `claude setup-token`, setting up at least one messaging channel, and starting the user service. Send the bot a DM and try `!status` when setup completes.
+
+Use `./install.sh --channels slack,telegram` to set up both channels, `--dry-run` to preview the actions, or `-h` to list the environment variables for `--non-interactive` setup. Use `--reconfigure` to replace saved credentials. If Friday is already running, restart the service with `systemctl --user restart friday.service` after changing its configuration.
+
+### Manual install
+
+The steps below set up Slack. For a Telegram-only install, skip the Slack app and credential steps, set the Claude credential, and configure Telegram before starting Friday. [Telegram setup](docs/CHANNELS.md#set-up-telegram)
+
+#### Prerequisites
 
 - A Linux host with systemd user services and Python 3.12 or newer.
-- Claude Code installed as `claude` on the service user's path, plus a Claude Code OAuth token for the service.
-- A Slack workspace where you can create and install apps.
+- Claude Code installed as `claude` on the systemd user manager's `PATH`, plus a Claude Code OAuth token for the service.
+- For Slack, a workspace where you can create and install apps.
 
-### Clone and install
+#### Clone and install
 
 The supplied service unit expects the checkout at `~/friday`.
 
@@ -46,7 +62,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Create the Slack app
+#### Create the Slack app
 
 In Slack's app management UI, create an app **From a manifest** and paste the [example manifest](docs/slack-app-manifest.example.json). To create it from the terminal, get a Slack app configuration token for your workspace and enter it at the hidden prompt.
 
@@ -59,7 +75,7 @@ unset SLACK_CONFIG_TOKEN
 
 Install the app and copy its **Bot User OAuth Token** (`xoxb-…`). In **Basic Information → App-Level Tokens**, generate an app-level token (`xapp-…`) with `connections:write` for Socket Mode. See the [Slack app guide](docs/SLACK-APP.md) for installation and maintenance details.
 
-### Set credentials
+#### Set credentials
 
 Copy the [Slack example](docs/env-examples/slack.env.example) and [Claude example](docs/env-examples/claude.env.example), then set the file permissions before filling them in.
 
@@ -73,17 +89,25 @@ In `config/slack.env`, set `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, and `SLACK_ALLO
 
 In `config/claude.env`, set `CLAUDE_CODE_OAUTH_TOKEN`. Use the same Linux user to own both files and run the service.
 
-### Start Friday
+#### Start Friday
 
 From the checkout, install and start the user service.
 
 ```bash
 mkdir -p ~/.config/systemd/user
 cp systemd/friday.service ~/.config/systemd/user/friday.service
+systemctl --user daemon-reload
 systemctl --user enable --now friday.service
 ```
 
 Open the Friday app in Slack and send a DM from the configured owner account. Try asking for a short reply. For a connection check, send `!status`.
+
+## Channels
+
+Configure at least one channel. Both can run together.
+
+- **Slack** uses a Slack app with Socket Mode. [Slack app setup](docs/SLACK-APP.md)
+- **Telegram** uses a bot created through `@BotFather` and your numeric private chat ID. [Telegram setup and channel configuration](docs/CHANNELS.md)
 
 ## Safety model
 
@@ -127,7 +151,7 @@ The test configuration defaults `FRIDAY_OFFLINE` to `1`.
 
 ## Limitations
 
-Friday is alpha and is designed for one owner, identified by `SLACK_ALLOWED_USERS`. It depends on a working Claude Code CLI and Slack app. Users are responsible for following Anthropic's and Slack's terms. Friday has no affiliation with Anthropic or Slack.
+Friday is alpha and is designed for one owner per configured channel, identified by `SLACK_ALLOWED_USERS` or `TELEGRAM_ALLOWED_USERS`. It depends on a working Claude Code CLI and at least one configured channel. Users are responsible for following the terms of Anthropic and their messaging provider. Friday has no affiliation with Anthropic, Slack, or Telegram.
 
 ## Contributing
 

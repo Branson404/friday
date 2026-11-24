@@ -1,6 +1,6 @@
 # Friday operator runbook
 
-Run terminal commands as the service user from `~/friday`.
+Run terminal commands as the service user from the Friday checkout.
 
 ## Service and session
 
@@ -17,6 +17,10 @@ Run terminal commands as the service user from `~/friday`.
 - `logs/slack.log` records Slack bridge startup and delivery errors.
 - `journalctl --user -u friday.service -n 100` shows service diagnostics. `bin/fridayctl screen` requests the current terminal snapshot from the supervisor, which also saves it to `runtime/screen.txt`.
 - `data/state/job_runs/<job-id>/` holds one-shot Claude results and locally archived script results.
+
+### Uninstall
+
+Run `./install.sh --uninstall` to stop and disable Friday, remove its systemd user unit, and reload the user service manager. The checkout, credentials, and data stay in place. Use `./install.sh --uninstall --dry-run` to preview the commands.
 
 ## Model and reasoning effort
 
@@ -38,8 +42,9 @@ Set `enabled: false` to disable a job. Jobs inherit the file's `timezone`, set t
 ## Token rotation
 
 1. For Slack, edit `config/slack.env` privately and replace the rotated `SLACK_BOT_TOKEN` or `SLACK_APP_TOKEN`. Keep `SLACK_ALLOWED_USERS` and `SLACK_HOME_CHANNEL` set.
-2. For Claude, replace `CLAUDE_CODE_OAUTH_TOKEN` in `config/claude.env`. The supervisor loads it for the live session. The scheduler also reads the file if its token environment variable is empty.
-3. Keep both files owned by the service user with mode `0600`. Restart with `systemctl --user restart friday.service`, then check service status and confirm the owner can receive a Slack reply. Keep token values out of chat, shell history, and logs.
+2. For Telegram, get a replacement bot token from `@BotFather` and privately replace `TELEGRAM_BOT_TOKEN` in `config/telegram.env`. Keep `TELEGRAM_ALLOWED_USERS` set to the owner's numeric ID.
+3. For Claude, replace `CLAUDE_CODE_OAUTH_TOKEN` in `config/claude.env`. The supervisor loads it for the live session. The scheduler also reads the file if its token environment variable is empty.
+4. Keep credential files owned by the service user with mode `0600`. Restart with `systemctl --user restart friday.service`, then check service status and send `!status` in each configured channel. Keep token values out of chat, shell history, and logs.
 
 ## First-run dialogs and troubleshooting
 

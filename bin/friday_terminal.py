@@ -17,7 +17,7 @@ STARTUP_WINDOW = 20.0
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][ -~]")
 SCREEN_CLEAR = re.compile(rb"\x1b\[(?:2J|3J|H\x1b\[J)")
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
-TOKEN = re.compile(r"(?:xox[baprs]-|xapp-|sk-ant-)[A-Za-z0-9_-]+")
+TOKEN = re.compile(r"(?:xox[baprs]-|xapp-|sk-ant-)[A-Za-z0-9_-]+|[0-9]{6,}:[A-Za-z0-9_-]{30,}")
 SELECTION = re.compile(r"^[ \t]*[❯>][ \t]*([0-9]+)[ \t]*\.[ \t]*(.*)$", re.MULTILINE)
 NEXT_OPTION = re.compile(r"^[ \t]*2[ \t]*\.", re.MULTILINE)
 COMPOSER = re.compile(r"^[ \t]*❯[ \t]*(.*)$", re.MULTILINE)
@@ -41,7 +41,9 @@ def clean_output(raw: bytes) -> str:
     return CONTROL.sub("", ANSI.sub("", raw.decode("utf-8", "replace")).replace("\r\n", "\n").replace("\r", "\n"))
 
 
-def startup_dialog(frame: str, workspace: str) -> tuple[tuple[str, ...], bytes] | None:
+def startup_dialog(
+    frame: str, workspace: str, channels: tuple[str, ...] = CHANNELS,
+) -> tuple[tuple[str, ...], bytes] | None:
     """Return the recognized dialog names and the keystrokes that accept them."""
     squeezed = compact(frame)
     if (
@@ -86,13 +88,15 @@ def startup_dialog(frame: str, workspace: str) -> tuple[tuple[str, ...], bytes] 
     mcp_heading = MCP_HEADING.search(heading)
     if mcp_heading and label in {"usethismcpserver", "usethesemcpservers"}:
         names = tuple(re.findall(r"[\w.-]+", heading[mcp_heading.end():]))
-        if names and set(names).issubset(CHANNELS) and "continuewithout" in footer:
+        if names and set(names).issubset(channels) and "continuewithout" in footer:
             return names, b"\r"
     return None
 
 
 class Terminal:
-    def __init__(self, command: list[str], root: Path, env: dict[str, str]) -> None:
+    def __init__(
+        self, command: list[str], root: Path, env: dict[str, str], *, channels: tuple[str, ...] = CHANNELS,
+    ) -> None:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
@@ -116,6 +120,7 @@ class Terminal:
         self.startup = True
         self.answered: set[str] = set()
         self.workspace = str(root)
+        self.channels = channels
         self.secrets = sorted(
             {value for key, value in env.items() if key.endswith("_TOKEN") and value},
             key=len,
@@ -175,7 +180,7 @@ class Terminal:
     def menu_without_decision(self) -> bool:
         """True when a navigation menu (for example /mcp or /permissions) is on screen.
 
-        Such a menu holds the keyboard, so Slack messages queue behind it. Recognized by its footer ("to
+        Such a menu holds the keyboard, so channel messages queue behind it. Recognized by its footer ("to
         navigate", "Esc to close"). Permission prompts, numbered choices, a working turn and a normal composer
         never count, and neither does the startup window, which has its own dialog handling.
         """
@@ -192,7 +197,7 @@ class Terminal:
     def answer_startup(self, now: float) -> tuple[str, ...]:
         # A dialog's selected line (for example "❯ No, exit") looks like a composer line, so a recognized dialog
         # keeps the startup phase open even when the input state does not read as blocked.
-        known_dialog = startup_dialog(clean_output(self.frame), self.workspace) is not None
+        known_dialog = startup_dialog(clean_output(self.frame), self.workspace, self.channels) is not None
         if self.startup and (
             now - self.started >= STARTUP_WINDOW or (self.input_state() != "blocked" and not known_dialog)
         ):
@@ -200,9 +205,9 @@ class Terminal:
         if not self.startup:
             return ()
         frame = clean_output(self.frame)
-        reply = startup_dialog(frame, self.workspace)
+        reply = startup_dialog(frame, self.workspace, self.channels)
         if reply is None and self.workspace.startswith(str(Path.home()) + "/"):
-            reply = startup_dialog(frame, "~" + self.workspace[len(str(Path.home())):])
+            reply = startup_dialog(frame, "~" + self.workspace[len(str(Path.home())):], self.channels)
         if reply is None:
             return ()
         dialogs, keys = reply

@@ -28,6 +28,7 @@ SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", LEGACY_PROTOCOL, "2025-11-25"
 INSTRUCTIONS = (
     "Scheduler channel events contain a job prompt. Follow CLAUDE.md and only deliver a "
     "non-silent result. Use list_schedules to check the job's delivery target. "
+    "For deliver: telegram, use the send_telegram_message tool. "
     "Manage jobs in config/schedule.yaml."
 )
 TOOL_ARGUMENTS = {
@@ -148,7 +149,9 @@ class Server:
                 "protocolVersion": version,
                 "capabilities": {"experimental": {"claude/channel": {}}, "tools": {}},
                 "serverInfo": {"name": "friday-scheduler", "version": "1.0.0"},
-                "instructions": INSTRUCTIONS,
+                "instructions": f"{INSTRUCTIONS} For deliver: dm, use " + (
+                    "send_slack_message." if self.runner.slack_enabled else "send_telegram_message."
+                ),
             }
         elif method == "ping":
             result = {}

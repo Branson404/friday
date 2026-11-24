@@ -18,7 +18,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
 from friday_config import (  # noqa: E402
-    CLAUDE_KEYS, SLACK_KEYS, ConfigError, build_env, guard_enabled, permission_flags,
+    CHANNELS, CLAUDE_KEYS, SLACK_KEYS, ConfigError, build_env, guard_enabled, permission_flags,
     load_runtime, newest_transcript, read_credentials,
 )
 from friday_terminal import startup_dialog  # noqa: E402
@@ -141,7 +141,7 @@ def test_dialogs_and_control_socket(workspace: Workspace, launch: Callable[[], s
     assert [(event["dialog"], event["answered"]) for event in workspace.events("repeated_answer")] == [
         ("theme", False), ("security", False), ("trust", False), ("development", False),
     ]
-    assert [event["key"] for event in workspace.events("mcp_answer")] == ["0d", "0d"]
+    assert [event["key"] for event in workspace.events("mcp_answer")] == ["0d", "0d", "0d"]
     spawn = workspace.events("spawn")[0]
     assert spawn["terminal"] == [50, 200]
     assert (spawn["offline"], spawn["protocol"]) == ("1", "legacy")
@@ -151,15 +151,16 @@ def test_dialogs_and_control_socket(workspace: Workspace, launch: Callable[[], s
     assert spawn["args"] == [
         "--model", "claude-sonnet-5-5", "--effort", "high",
         "--setting-sources", "project,local", "--strict-mcp-config",
-        "--mcp-config", str(workspace.config / "mcp.json"),
+        "--mcp-config", str(workspace.run / "mcp.generated.json"),
         "--dangerously-skip-permissions",  # guard off (the default) launches without permission checks
         "--dangerously-load-development-channels",
-        "server:friday-slack", "server:friday-scheduler",
+        "server:friday-slack", "server:friday-telegram", "server:friday-scheduler",
     ]
     status = workspace.request("status")
     assert status["pid"] > 0 and status["uptime"] > 0
     assert (status["model"], status["effort"], status["guard"]) == ("claude-sonnet-5-5", "high", "off")
     assert status["restarts"] == 0
+    assert status["channels"] == ["friday-slack", "friday-telegram", "friday-scheduler"]
     assert workspace.raw(b"not-json\n")["ok"] is False
     assert workspace.request("restart", fresh=1)["ok"] is False
     assert workspace.request("type", text="line\nwith Enter")["ok"] is False
@@ -365,6 +366,7 @@ def test_bypass_consent_is_answered_although_its_selected_line_looks_like_a_comp
         terminal = object.__new__(Terminal)
         terminal.startup, terminal.started, terminal.eof = True, 100.0, False
         terminal.fd, terminal.workspace, terminal.answered = write_end, str(ROOT), set()
+        terminal.channels = CHANNELS
         terminal.frame = "WARNING:ClaudeCoderunninginBypassPermissionsmode\n❯No,exit\nYes,Iaccept\nEntertoconfirm·Esctocancel\n".encode()
         assert terminal.input_state() != "blocked"  # the trap: it does not look blocked
         assert terminal.answer_startup(101.0) == ("bypass permissions warning",)
@@ -408,7 +410,7 @@ def test_mcp_and_service_integration_contract() -> None:
     for name, server in remote.items():
         assert server["url"].startswith("https://") and set(server) == {"type", "url"}, name
     servers = {name: server for name, server in all_servers.items() if name not in remote}
-    assert set(servers) == {"friday-slack", "friday-scheduler"}
+    assert set(servers) == {"friday-slack", "friday-telegram", "friday-scheduler"}
     for name, server in servers.items():
         assert server["command"] == "${FRIDAY_ROOT}/.venv/bin/python"
         assert server["args"] == [f"${{FRIDAY_ROOT}}/channels/{name.removeprefix('friday-')}/server.py"]

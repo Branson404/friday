@@ -21,7 +21,7 @@ if not __package__:
 
 from channels.slack.events import SlackEvents
 from channels.slack.offline import injection_server
-from channels.slack.permissions import PermissionRelay
+from channels.slack.permissions import PermissionRelay, PermissionState, SharedVerdicts
 from channels.slack.transport import LOGGER, OfflineSlack, Redactor, SlackTools
 
 VERSION = "1.0.0"
@@ -63,6 +63,12 @@ TOOLS = {
 
 
 class MCPServer:
+    name = "friday-slack"
+    platform = "Slack"
+    instructions = INSTRUCTIONS
+    tool_entries = TOOLS
+    logger = LOGGER
+
     def __init__(self, output: TextIO) -> None:
         self.output = output
         self.lock = threading.Lock()
@@ -82,8 +88,8 @@ class MCPServer:
     def serve(
         self,
         lines: Iterable[str],
-        tools: SlackTools,
-        permissions: PermissionRelay,
+        tools: Any,
+        permissions: PermissionState,
         start: Callable[[], None],
     ) -> None:
         initialized = False
@@ -115,18 +121,18 @@ class MCPServer:
                 version = requested if isinstance(requested, str) and requested in PROTOCOL_VERSIONS else LEGACY_VERSION
                 result = {
                     "protocolVersion": version,
-                    "serverInfo": {"name": "friday-slack", "version": VERSION},
+                    "serverInfo": {"name": self.name, "version": VERSION},
                     "capabilities": {
                         "tools": {},
                         "experimental": {"claude/channel": {}, "claude/channel/permission": {}},
                     },
-                    "instructions": INSTRUCTIONS,
+                    "instructions": self.instructions,
                 }
                 initialized = True
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": list(TOOLS.values())}
+                result = {"tools": list(self.tool_entries.values())}
             elif method == "tools/call":
                 result = self.call_tool(tools, params)
             else:
@@ -134,23 +140,23 @@ class MCPServer:
                 continue
             self.send({"id": request_id, "result": result})
 
-    @staticmethod
-    def call_tool(tools: SlackTools, params: dict[str, Any]) -> dict:
+    @classmethod
+    def call_tool(cls, tools: Any, params: dict[str, Any]) -> dict:
         name = params.get("name")
         arguments = params.get("arguments", {})
-        entry = TOOLS.get(name) if isinstance(name, str) else None
+        entry = cls.tool_entries.get(name) if isinstance(name, str) else None
         if entry is None:
-            return tool_error("Unknown Slack tool.")
+            return tool_error(f"Unknown {cls.platform} tool.")
         schema = entry["inputSchema"]
         if not isinstance(arguments, dict) or not valid_arguments(schema, arguments):
-            return tool_error("Invalid Slack tool arguments.")
+            return tool_error(f"Invalid {cls.platform} tool arguments.")
         try:
             result = getattr(tools, name)(**arguments)
         except ValueError as exc:
             return tool_error(tools.redact.text(str(exc)))
         except Exception:
-            LOGGER.warning("Slack tool failed (%s)", name)
-            return tool_error("Slack operation failed.")
+            cls.logger.warning("%s tool failed (%s)", cls.platform, name)
+            return tool_error(f"{cls.platform} operation failed.")
         response = {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=True)}]}
         if "error" in result:
             response["isError"] = True
@@ -225,7 +231,9 @@ def main(root: Path = ROOT) -> int:
         if not offline:
             dm_channel = os.environ.get("SLACK_OWNER_DM", "").strip() or client.conversations_open(users=owner)["channel"]["id"]
         tools = SlackTools(client, root, dm_channel, redact, webhook=outbox.webhook if offline else None)
-        permissions = PermissionRelay(client, owner, dm_channel, mcp.notify, redact)
+        session = os.environ.get("FRIDAY_PERMISSION_SESSION")
+        shared = SharedVerdicts(root, session) if session else None
+        permissions = PermissionRelay(client, owner, dm_channel, mcp.notify, redact, shared=shared)
         events = SlackEvents(root, owner, VERSION, tools, permissions, mcp.notify)
 
         if offline:
@@ -248,6 +256,8 @@ def main(root: Path = ROOT) -> int:
                     permissions.expire()
                 except BrokenPipeError:
                     return
+                except Exception:
+                    LOGGER.warning("Slack permission expiry check failed")
 
         expiry_thread = threading.Thread(target=sweep, name="slack-permission-expiry", daemon=True)
         expiry_thread.start()

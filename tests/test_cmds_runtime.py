@@ -155,7 +155,7 @@ def test_tools_toolsets_plugins(env):
 def test_reload_commands_restart(env):
     env.start()
     for text, word in (("/reload", "MCP servers"), ("/reload-mcp", "MCP servers"), ("!reload_skills", "skills"),
-                       ("/friday reload-mcp", "Slack bridge")):
+                       ("/friday reload-mcp", "MCP servers")):
         out = env.run(text)
         assert "Restarting Claude Code" in out and word in out
     assert [r for r in env.received if r["cmd"] == "restart"] == [{"cmd": "restart", "fresh": False}] * 4
@@ -181,7 +181,7 @@ def test_platforms(env, monkeypatch):
     assert "`slack` — connected" in out and "pid 321" in out and "2h 1m" in out and "Freeze (/pause) — off" in out
     (env.root / "data/state/freeze").touch()
     assert "Freeze (/pause) — on" in env.run("/platform list")
-    assert "cannot pause it" in env.run("/platform pause slack")
+    assert "cannot pause individual messaging channels" in env.run("/platform pause slack")
     assert "Use /platform list" in env.run("/platform foo")
     assert not (env.root / "data/state/freeze").read_text()  # nothing was written by the command
 

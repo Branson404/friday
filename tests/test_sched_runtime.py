@@ -366,11 +366,13 @@ def test_supervisor_control_socket_and_slack_chunking(tmp_path, monkeypatch):
 
 
 def test_mcp_stdio_tools_and_offline_outbox(tmp_path):
-    sources = ["server.py", "schedule.py", "runner.py"]
-    pkg = tmp_path / "channels/scheduler"
-    pkg.mkdir(parents=True)
+    sources = ["scheduler/server.py", "scheduler/schedule.py", "scheduler/runner.py",
+               "telegram/api.py", "slack/transport.py"]
     for name in sources:
-        (pkg / name).write_bytes((ROOT / "channels/scheduler" / name).read_bytes())
+        path = tmp_path / "channels" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / "channels" / name).read_bytes())
+    pkg = tmp_path / "channels/scheduler"
     path = tmp_path / "config/schedule.yaml"
     schedule_jobs(
         path, entry("mission"), entry("monitor", "claude"),

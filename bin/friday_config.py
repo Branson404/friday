@@ -8,12 +8,15 @@ import re
 import shlex
 import shutil
 import stat
+import tempfile
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parents[1]
-CHANNELS = ("friday-slack", "friday-scheduler")
+MESSAGING_CHANNELS = ("friday-slack", "friday-telegram")
+CHANNELS = (*MESSAGING_CHANNELS, "friday-scheduler")
 CLAUDE_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN",)
 
 
@@ -47,6 +50,7 @@ def permission_flags(root: Path) -> list[str]:
 
 
 SLACK_KEYS = ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_ALLOWED_USERS", "SLACK_HOME_CHANNEL", "SLACK_OWNER_DM")
+TELEGRAM_KEYS = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_ALLOWED_USERS")
 EFFORTS = {"low", "medium", "high", "xhigh", "max", "ultracode"}
 
 
@@ -131,6 +135,26 @@ def build_env(root: Path, *, offline: bool) -> dict[str, str]:
     home = Path.home()
     paths = [part for part in os.environ.get("PATH", os.defpath).split(os.pathsep) if part.startswith("/")]
     config = root / "config"
+    slack = read_credentials(config / "slack.env", SLACK_KEYS, optional=True)
+    telegram = read_credentials(config / "telegram.env", TELEGRAM_KEYS, optional=True)
+    slack_enabled = any(slack.values())
+    telegram_enabled = any(telegram.values())
+    if not slack_enabled and not telegram_enabled:
+        if not offline:
+            raise ConfigError("no messaging channel configured; set up config/slack.env or config/telegram.env")
+        slack_enabled = telegram_enabled = True
+    if not offline:
+        for filename, values, required in (
+            ("slack.env", slack, SLACK_KEYS[:3]), ("telegram.env", telegram, TELEGRAM_KEYS),
+        ):
+            if any(values.values()):
+                for key in required:
+                    if not values[key].strip():
+                        raise ConfigError(f"missing {key} in config/{filename}")
+    telegram_owner = telegram["TELEGRAM_ALLOWED_USERS"].strip()
+    if telegram_owner and not re.fullmatch(r"[0-9]*[1-9][0-9]*", telegram_owner):
+        raise ConfigError("TELEGRAM_ALLOWED_USERS must contain one positive numeric Telegram user ID")
+
     return {
         "HOME": str(home),
         "PATH": os.pathsep.join(dict.fromkeys([*paths, str(home / ".local/bin"), "/usr/local/bin", "/bin", "/usr/bin"])),
@@ -145,11 +169,43 @@ def build_env(root: Path, *, offline: bool) -> dict[str, str]:
         "MCP_PROTOCOL_NEGOTIATION": "legacy",
         "FRIDAY_ROOT": str(root),
         "FRIDAY_OFFLINE": "1" if offline else "0",
+        "FRIDAY_SLACK_ENABLED": "1" if slack_enabled else "0",
+        "FRIDAY_TELEGRAM_ENABLED": "1" if telegram_enabled else "0",
+        "FRIDAY_PERMISSION_SESSION": uuid.uuid4().hex if slack_enabled and telegram_enabled else "",
         "FRIDAY_INJECT_PORT": os.environ.get("FRIDAY_INJECT_PORT", "8811"),
+        "FRIDAY_TELEGRAM_INJECT_PORT": os.environ.get("FRIDAY_TELEGRAM_INJECT_PORT", "8812"),
         "FRIDAY_NOTIFY_ON_START": os.environ.get("FRIDAY_NOTIFY_ON_START", "0"),
         **read_credentials(config / "claude.env", CLAUDE_KEYS, optional=offline),
-        **read_credentials(config / "slack.env", SLACK_KEYS, optional=offline),
+        **slack,
+        **telegram,
     }
+
+
+def active_channels(env: dict[str, str]) -> tuple[str, ...]:
+    return tuple(name for name in CHANNELS if name not in MESSAGING_CHANNELS or
+                 env[f"FRIDAY_{name.removeprefix('friday-').upper()}_ENABLED"] == "1")
+
+
+def generate_mcp_config(root: Path, channels: tuple[str, ...]) -> None:
+    try:
+        data = json.loads((root / "config/mcp.json").read_text(encoding="utf-8"))
+        servers = data["mcpServers"]
+        if not isinstance(servers, dict) or not set(channels) <= servers.keys():
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        raise ConfigError("config/mcp.json must define the enabled Friday channels") from None
+    data["mcpServers"] = {name: entry for name, entry in servers.items()
+                          if name not in MESSAGING_CHANNELS or name in channels}
+    target = root / "runtime/mcp.generated.json"
+    target.parent.mkdir(mode=0o700, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=target.parent, prefix=".mcp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, indent=2)
+            stream.write("\n")
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def find_claude(env: dict[str, str], stub: Path | None) -> str:
@@ -159,13 +215,15 @@ def find_claude(env: dict[str, str], stub: Path | None) -> str:
     return executable
 
 
-def build_command(executable: str, root: Path, runtime: Runtime, *, resume: bool) -> list[str]:
+def build_command(
+    executable: str, root: Path, runtime: Runtime, *, resume: bool, channels: tuple[str, ...],
+) -> list[str]:
     command = [
         executable, "--model", runtime.model, "--effort", runtime.effort,
         "--setting-sources", "project,local", "--strict-mcp-config",
-        "--mcp-config", str(root / "config/mcp.json"),
+        "--mcp-config", str(root / "runtime/mcp.generated.json"),
         *permission_flags(root),
-        "--dangerously-load-development-channels", *(f"server:{name}" for name in CHANNELS),
+        "--dangerously-load-development-channels", *(f"server:{name}" for name in channels),
     ]
     if resume:
         command.append("--continue")

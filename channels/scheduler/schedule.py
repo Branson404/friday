@@ -76,7 +76,7 @@ def _timezone(value: Any) -> ZoneInfo:
 
 def _target(value: Any) -> str:
     if isinstance(value, str) and (
-        value in {"dm", "home", "local"} or SLACK_CHANNEL.fullmatch(value)
+        value in {"dm", "home", "local", "telegram"} or SLACK_CHANNEL.fullmatch(value)
     ):
         return value
     raise ValueError("Invalid delivery target")

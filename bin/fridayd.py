@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from friday_config import (
-    ROOT, ConfigError, Runtime, Transcript, build_command, build_env, find_claude,
-    guard_enabled, load_runtime, newest_transcript,
+    ROOT, ConfigError, Runtime, Transcript, active_channels, build_command, build_env, find_claude,
+    generate_mcp_config, guard_enabled, load_runtime, newest_transcript,
 )
 from friday_terminal import Terminal
 
@@ -57,6 +57,7 @@ class Supervisor:
         self.stub = stub
         self.runtime = Runtime()
         self.guard_on = False
+        self.channels: tuple[str, ...] = ()
         self.terminal: Terminal | None = None
         self.resume_from: Transcript | None = None
         self.skip_transcript: Transcript | None = None
@@ -77,6 +78,7 @@ class Supervisor:
     def spawn(self, *, fresh: bool = False) -> None:
         runtime = load_runtime(self.root / "config/runtime.json")
         env = build_env(self.root, offline=self.offline)
+        channels = active_channels(env)
         executable = find_claude(env, self.stub)
         state_dir = Path(env["CLAUDE_CONFIG_DIR"])
         state_dir.mkdir(mode=0o700, exist_ok=True)
@@ -85,8 +87,10 @@ class Supervisor:
         if fresh and transcript:
             self.skip_transcript = transcript
         resume = transcript if transcript != self.skip_transcript else None
-        command = build_command(executable, self.root, runtime, resume=resume is not None)
-        self.terminal = Terminal(command, self.root, env)
+        generate_mcp_config(self.root, channels)
+        command = build_command(executable, self.root, runtime, resume=resume is not None, channels=channels)
+        self.terminal = Terminal(command, self.root, env, channels=channels)
+        self.channels = channels
         self.runtime = runtime
         self.guard_on = guard_enabled(self.root)  # decided at launch; changing it needs a restart
         self.resume_from = resume
@@ -174,7 +178,7 @@ class Supervisor:
         self.maybe_compact(datetime.now(self.runtime.tz), terminal)
 
     def release_stale_menu(self, now: float, terminal: Terminal) -> None:
-        """Slack messages queue behind a full-screen menu such as /mcp; close one that nobody is using."""
+        """Channel messages queue behind a full-screen menu such as /mcp; close one that nobody is using."""
         if self.typing or not terminal.menu_without_decision():
             self.menu_since = None
             return
@@ -240,6 +244,7 @@ class Supervisor:
             "model": self.runtime.model,
             "effort": self.runtime.effort,
             "guard": "on" if self.guard_on else "off",
+            "channels": list(self.channels) if terminal else [],
             "retry_in": round(max(0.0, self.retry_at - time.monotonic()), 3) if not terminal else 0,
         }
 
