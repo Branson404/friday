@@ -22,3 +22,4 @@ The test configuration defaults `FRIDAY_OFFLINE` to `1`. The suite must pass on 
 - Never commit secrets, tokens, Slack IDs, logs, databases or personal data. Use obvious
   placeholders in tests and docs.
 - For anything security related, follow [SECURITY.md](SECURITY.md) instead of opening an issue.
+- By contributing you agree to the contribution terms in [LICENSE](LICENSE).

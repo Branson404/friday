@@ -2,6 +2,8 @@
 
 An always-on Claude Code or Codex session you talk to in Slack or Telegram.
 
+> **Permission required.** The code is public to read, but using it requires the author's permission. See [License](#license).
+
 ## What it is
 
 Friday keeps one interactive session running on a Linux host. DM it from Slack or Telegram to check on work, continue a conversation, or ask it to use the tools on that host. The supervisor keeps the session available between messages, and the scheduler can run recurring work while you are away.
@@ -180,4 +182,4 @@ See the [security policy](SECURITY.md) to report a vulnerability privately.
 
 ## License
 
-Friday is available under the [MIT License](LICENSE).
+Friday is source-available, not open source. You may read the code, but using it requires the author's written permission. See [LICENSE](LICENSE) for the terms and how to ask.
